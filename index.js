@@ -81,6 +81,7 @@ const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 �
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
 const HEART_WALL = 60; // 이 호감부터는 아이템 없이 잘 안 오름
 const GOOD_AFF = 90; // 굿 엔딩에 필요한 호감 (감금 모드)
+const GOOD_FAM = 20; // 굿 엔딩에 필요한 스킨십 익숙함
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
 const AFF_UP = 1.15; // 호감 오르는 폭 보너스 (미니게임 난이도)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
@@ -1088,8 +1089,11 @@ function kindShift(g, cmd, deltas, refused) {
             for (const id of ['fear', 'resignation']) if (deltas[id] > 0) deltas[id] = Math.round(deltas[id] * 0.75) || 1;
             notes.push('평정심으로 버팀');
         }
-        if (cv < 30) up('resignation', 1.3);
-        if (cv <= 0) { for (const [id, k] of [['fear', 0.6], ['resignation', 0.6], ['affection', 0.8]]) if (deltas[id]) deltas[id] = Math.round(deltas[id] * k); notes.push('탈진해서 반응이 무뎌짐'); }
+        // 심신이 흔들릴수록 공포·체념이 잘 스며듦: 흔들림 ×1.1 · 무너짐 ×1.25/×1.4 · 탈진 ×1.4/×1.6
+        if (cv <= 0) { up('fear', 1.4); up('resignation', 1.6); notes.push('탈진해서 버틸 힘이 없음'); }
+        else if (cv < 30) { up('fear', 1.25); up('resignation', 1.4); }
+        else if (cv < 60) { up('fear', 1.1); up('resignation', 1.1); }
+        if (painOf(g) >= 45) up('resignation', 1.2); // 아픈 몸은 쉽게 꺾임
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
         const at = affTier(g);
@@ -2703,8 +2707,8 @@ function grantReward(g, entry, grade) {
 function endingGrade(g) {
     const v = (id) => g.values[id] ?? 0;
     if (g.board.mode === 'confine') {
-        if (v('affection') >= GOOD_AFF && v('escape') <= 30 && v('wariness') <= 30 && !markOf(g, 'hate')) return 'good'; // 스스로 남고 싶어함
-        if (v('affection') >= 45 || v('resignation') >= 70) return 'normal'; // 정이 들었거나 체념함
+        if (v('affection') >= GOOD_AFF && v('escape') <= 30 && v('wariness') <= 30 && !markOf(g, 'hate') && famOf(g) >= GOOD_FAM) return 'good'; // 스스로 남고 싶어함
+        if (v('affection') >= 45 || v('resignation') >= 70 || (famOf(g) >= 50 && v('resignation') >= 50)) return 'normal'; // 정이 들었거나, 체념했거나, 몸이 익숙해져 반쯤 체념함
         return 'bad';
     }
     if (v('affection') >= 75 && (!('trust' in g.values) || v('trust') >= 60)) return 'good';
