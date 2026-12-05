@@ -883,7 +883,7 @@ function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
         if (!c || !c.name) continue;
         const effects = fixMap(c.effects, -30, 30);
         if (!Object.keys(effects).length) continue;
-        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, react: fixMap(c.react, -3, 3), force: !!c.force, cat: catOf(c), ...normCond(c.cond), ...(c.tool ? { tool: str(c.tool, 40) } : {}) });
+        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, react: fixMap(c.react, -3, 3), force: !!c.force, cat: catOf(c), ...normCond(c.cond), ...(c.tool ? { tool: str(c.tool, 40) } : {}), ...(c.pain !== undefined || PAIN_OF[c.name] ? { pain: clamp(Math.round(num(c.pain ?? PAIN_OF[c.name], 0)), 0, 100) } : {}) });
     }
     if (out.commands.length < 1) out.commands = base.commands.filter((c) => Object.keys(c.effects).every((k) => statIds.has(k)));
     for (const m of (Array.isArray(b.milestones) ? b.milestones : []).slice(0, 12)) {
@@ -1196,7 +1196,7 @@ function actionDrift(g, cmd, refused) {
                 setCalm(g, Math.max(Math.min(calmOf(g), 5), calmOf(g) - 6 * STEP)); notes.push('무섭던 사람의 다정함에 흔들림'); // 무너지게는 해도 탈진까지는 안 감
             } else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75) * STEP); // 달래기·책·담요 등
         }
-        const hurt = PAIN_OF[cmd.name] ?? (cmd.pain || 0);
+        const hurt = cmd.pain ?? PAIN_OF[cmd.name] ?? 0; // 명령 JSON의 pain이 우선
         if (hurt > 0 && !refused) {
             const c = condOf(g), p = painOf(g);
             if (p >= 25) { addD(d, 'fear', 2); notes.push('아픈 데를 또 맞아 겁에 질림'); }
@@ -1706,7 +1706,7 @@ function close() { if (root) root.style.display = 'none'; }
 
 // ───────── 명령 버튼 직접 고치기 (JSON) ─────────
 // 게임 방식(감금/자유)마다 따로 저장. 새로 시작하는 판에 쓰이고, 원하면 진행 중인 판에도 적용.
-const CMD_FIELDS_HELP = 'name: AI에 보내는 이름(영어 권장) · name_ko: 버튼 글자 · desc / desc_ko: 설명 · cost: 체력 · require: {"수치": 최소값} 잠금 조건 · effects: {"수치": 변화량} · react: {"수치": 가중치} 높을수록 잘 먹히면 +, 안 먹히면 - · force: true면 캐릭터가 거절 못 함 · cat: "talk"(상호작용) / "together"(함께하기) / "control"(통제) / "touch"(스킨십) · tool: 상점 도구 id (예: "rope") — 그 도구를 사야 버튼이 생기고 맨 아래 도구 칸에 나와요';
+const CMD_FIELDS_HELP = 'name: AI에 보내는 이름(영어 권장) · name_ko: 버튼 글자 · desc / desc_ko: 설명 · cost: 기본 체력 (감금 모드에선 실제로 2배, 다정한 명령 ×0.8 · force 명령 ×1.3, 거절당하면 ×1.2) · require: {"수치": 최소값} 잠금 조건 · effects: {"수치": 변화량} (감금 모드에선 2배로 적용) · react: {"수치": 가중치} 높을수록 잘 먹히면 +, 안 먹히면 - · force: true면 캐릭터가 거절 못 함 · cat: "talk"(상호작용) / "care"(돌보기) / "together"(함께하기) / "control"(통제) / "touch"(스킨십) — 관계가 나쁠 때 체력이 더 드는 건 talk·together·touch만, touch는 익숙함이 쌓임 · pain: 맞으면 쌓이는 고통 (0~100) · cond: 상태 변화 {"feed": true} 배부르게 / {"snack": true} 배고픔 −30 / {"clean": "self"|"full"} 씻기 / {"tidy": true} 청결 −20 / {"clothes": true} 옷 갈아입힘 / {"bound": true|false} 손 묶기·풀기 / {"full": true|false} 완전 결박 / {"gag": true|false} 재갈 · tool: 상점 도구 id (예: "rope") — 그 도구를 사야 버튼이 생기고 맨 아래 도구 칸에 나와요';
 
 function customCmds(mode) {
     const c = store().options.customCmds;
