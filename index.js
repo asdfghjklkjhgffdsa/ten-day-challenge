@@ -129,6 +129,8 @@ const SHOP = [
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
 // 영구 물품(perk)은 효과가 코드에 묶여 있어서 아는 것(단서 보기·자물쇠·카메라)만 쓸 수 있음
 const PERK_IDS = ['observe', 'heavylock', 'cctv', 'bed'];
+// 단서 보기: 산 뒤에도 상점에서 껐다 켰다 할 수 있음
+function clueOn() { return owns('observe') && !store().options.hideClues; }
 // 도구(tool): 한 번 사면 계속. 도구가 있어야 버튼이 생기는 명령은 명령의 tool 칸(또는 아래 기본 짝)으로 정함
 // 상점 목록에 그 도구가 없으면(직접 고친 목록) 도구 없이도 쓸 수 있음
 const TOOL_REQ = { 'Tie their hands': 'rope', 'Tie them up completely': 'rope', 'Gag them': 'gag' };
@@ -1716,7 +1718,7 @@ function close() { if (root) root.style.display = 'none'; }
 
 // ───────── 명령 버튼 직접 고치기 (JSON) ─────────
 // 게임 방식(감금/자유)마다 따로 저장. 새로 시작하는 판에 쓰이고, 원하면 진행 중인 판에도 적용.
-const CMD_FIELDS_HELP = 'name: AI에 보내는 이름(영어 권장) · name_ko: 버튼 글자 · desc / desc_ko: 설명 · cost: 기본 체력 (감금 모드에선 실제로 2배, 다정한 명령 ×0.8 · force 명령 ×1.3, 거절당하면 ×1.2) · require: {"수치": 최소값} 잠금 조건 · effects: {"수치": 변화량} (감금 모드에선 2배로 적용) · react: {"수치": 가중치} 높을수록 잘 먹히면 +, 안 먹히면 - · force: true면 캐릭터가 거절 못 함 · cat: "talk"(상호작용) / "care"(돌보기) / "together"(함께하기) / "control"(통제) / "touch"(스킨십) — 관계가 나쁠 때 체력이 더 드는 건 talk·together·touch만, touch는 익숙함이 쌓임 · pain: 맞으면 쌓이는 고통 (0~100) · cond: 상태 변화 {"feed": true} 배부르게 / {"snack": true} 배고픔 −30 / {"clean": "self"|"full"} 씻기 / {"tidy": true} 청결 −20 / {"clothes": true} 옷 갈아입힘 / {"bound": true|false} 손 묶기·풀기 / {"full": true|false} 완전 결박 / {"gag": true|false} 재갈 · tool: 상점 도구 id (예: "rope") — 그 도구를 사야 버튼이 생기고 맨 아래 도구 칸에 나와요';
+const CMD_FIELDS_HELP = 'name: AI에 보내는 이름(영어 권장) · name_ko: 버튼 글자 · desc / desc_ko: 설명 · cost: 기본 체력 (감금 모드에선 실제로 2배, 다정한 명령 ×0.8 · force 명령 ×1.3, 거절당하면 ×1.2) · require: {"수치": 최소값} 잠금 조건 · effects: {"수치": 변화량} (감금 모드에선 2배로 적용) · react: {"수치": 가중치} 높을수록 잘 먹히면 +, 안 먹히면 - · force: true면 캐릭터가 거절 못 함 · cat: "talk"(상호작용) / "care"(돌보기) / "together"(함께하기) / "control"(통제) / "touch"(스킨십) — 관계가 나쁠 때 체력이 더 드는 건 talk·together·touch만, touch는 익숙함이 쌓이고, 호감 30 미만이면 오르는 호감 ×0.5 · 거절당하면 깎이는 호감 ×1.5, 호감 50~60이면 오르는 호감 ×1~1.5 · pain: 맞으면 쌓이는 고통 (0~100) · cond: 상태 변화 {"feed": true} 배부르게 / {"snack": true} 배고픔 −30 / {"clean": "self"|"full"} 씻기 / {"tidy": true} 청결 −20 / {"clothes": true} 옷 갈아입힘 / {"bound": true|false} 손 묶기·풀기 / {"full": true|false} 완전 결박 / {"gag": true|false} 재갈 · tool: 상점 도구 id (예: "rope") — 그 도구를 사야 버튼이 생기고 맨 아래 도구 칸에 나와요';
 
 function customCmds(mode) {
     const c = store().options.customCmds;
@@ -2049,7 +2051,7 @@ function charPicker(ch) {
 
 function freeOddsTxt(g) {
     const o = commandOdds(g, { react: {}, require: {}, force: false });
-    return `${reactKo(o.score)}${owns('observe') ? ` · 거절 ${pctTxt(o.refuse)} · 대성공 ${pctTxt(o.crit)}` : ''}`;
+    return `${reactKo(o.score)}${clueOn() ? ` · 거절 ${pctTxt(o.refuse)} · 대성공 ${pctTxt(o.crit)}` : ''}`;
 }
 function pctTxt(x) { return `${Math.round(x * 100)}%`;
 }
@@ -2136,7 +2138,7 @@ function renderGame(g, ch) {
         const noSta = g.stamina < cost;
         const tool = missingTool(g, c);
         const odds = commandOdds(g, c);
-        const eye = owns('observe');
+        const eye = clueOn();
         const cv = isViolent(c) && b.mode === 'confine' && b.temper ? (() => { const fx = { ...c.effects }; temperShift(g, fx); return { ...c, effects: fx }; })() : c; // 성향 반영해서 보여줌
         const eff = eye ? expectRange(g, cv, odds) : Object.entries(cv.effects).map(([id, d]) => `${statKoName(b, id)}${d > 0 ? '↑' : '↓'}`).join(' ');
         const oddsTxt = `${c.force ? '강제 · ' : ''}반응 ${reactKo(odds.score)}${eye ? ` · 거절 ${pctTxt(odds.refuse)} · 대성공 ${pctTxt(odds.crit)}` : ''}`;
@@ -2177,7 +2179,7 @@ function renderGame(g, ch) {
 <div class="tdc-body">
   <div class="tdc-side">
     <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 ${NIGHT_BASE} + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
-    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? (escapeSigns(g) ? `내일부터 · <b>탈출을 준비하는 기색</b>` : `없음 (${ESCAPE_FROM_DAY}일째부터)`) : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
+    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? (escapeSigns(g) ? `내일부터 · <b>탈출을 준비하는 기색</b>` : `없음 (${ESCAPE_FROM_DAY}일째부터)`) : `${riskLabel(n)}${n && clueOn() ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
     ${talents.length ? `<div class="tdc-tal">${talents.map((t) => `<span title="${esc(ko(t, 'desc'))}">${esc(ko(t, 'name'))}</span>`).join('')}</div>` : ''}
@@ -2308,6 +2310,7 @@ async function onClick(e) {
         case 'reroll': if (g) await doReroll(g, ch); break;
         case 'shop': shopOpen = !shopOpen; menuOpen = false; editOpen = false; render(); break;
         case 'buy': buyItem(btn.dataset.k); break;
+        case 'clue-toggle': { const o = store().options; o.hideClues = !o.hideClues; save(); render(); break; }
         case 'item': if (g) await useItem(g, ch, btn.dataset.k); break;
         case 'endnow': if (g) await doEndNow(g, ch); break;
         case 'reending': {
@@ -2851,7 +2854,7 @@ function renderShop() {
         const kindTxt = it.kind === 'gift' ? '선물' : it.kind === 'potion' ? '약' : it.kind === 'tool' ? '도구' : '영구';
         return `<div class="tdc-shop-row">
   <div class="tdc-shop-info"><b>${esc(it.name_ko)}</b> <span class="tdc-dim">${kindTxt}${have && !sold ? ` · ${have}개 있음` : ''}</span><br><span class="tdc-dim">${esc(it.desc_ko)}</span></div>
-  <button class="tdc-btn ${sold ? '' : 'tdc-primary'}" data-a="buy" data-k="${it.id}" ${sold || m.money < it.price ? 'disabled' : ''}>${sold ? '보유' : won(it.price)}</button>
+  ${it.id === 'observe' && sold ? `<button class="tdc-btn ${m.options.hideClues ? '' : 'tdc-primary'}" data-a="clue-toggle" title="눌러서 단서 표시를 켜고 꺼요">${m.options.hideClues ? '꺼짐' : '켜짐'}</button>` : `<button class="tdc-btn ${sold ? '' : 'tdc-primary'}" data-a="buy" data-k="${it.id}" ${sold || m.money < it.price ? 'disabled' : ''}>${sold ? '보유' : won(it.price)}</button>`}
 </div>`;
     };
     const groups = [['선물 · 약', (it) => it.kind === 'gift' || it.kind === 'potion'], ['도구 — 사면 명령 맨 아래에 버튼이 생겨요', (it) => it.kind === 'tool'], ['영구', (it) => it.kind === 'perk']];
