@@ -1201,13 +1201,13 @@ function actionDrift(g, cmd, refused) {
             const c = condOf(g), p = painOf(g);
             if (p >= 25) { addD(d, 'fear', 2); notes.push('아픈 데를 또 맞아 겁에 질림'); }
             if (p >= 45 && !['defiant', 'stoic'].includes(g.board.temper)) { addD(d, 'resignation', 1); notes.push('아파서 저항할 힘이 없음'); }
-            c.pain = clamp(p + Math.round(hurt * (1 + 0.1 * markOf(g, 'pain')) * STEP), 0, 100);
+            c.pain = clamp(p + Math.round(hurt * (1 + 0.1 * markOf(g, 'pain'))), 0, 100);
         }
         if (cmd.name === 'Tend to their wounds' && !refused) setCalm(g, calmOf(g) + 5 * STEP); // 돌봐 주면 조금 진정
         if (cmd.name === 'Tend to their wounds' && !refused && painOf(g) > 0) {
             const c = condOf(g);
             if (c.pain >= 30) { addD(d, 'affection', 2); notes.push('아픈 데를 돌봐 줌'); }
-            c.pain = Math.max(0, c.pain - 40 * STEP);
+            c.pain = Math.max(0, c.pain - 40);
         }
         if (isViolent(cmd)) {
             g.violence = (g.violence || 0) + 1;
@@ -1462,18 +1462,18 @@ function rollCommand(g, cmd) {
 // 행동은 체력만 쓰고 시간은 흐르지 않는다. 날은 '하루 마치기'로만 넘어감.
 function advanceTime(g, staminaCost) {
     g.stamina = clamp(g.stamina - staminaCost, 0, g.maxStamina);
-    if (g.board.mode === 'confine') { const c = condOf(g); c.hunger = clamp(c.hunger + Math.round(rand(3, 5) * STEP), 0, 100); }
+    if (g.board.mode === 'confine') { const c = condOf(g); c.hunger = clamp(c.hunger + Math.round(rand(3, 5)), 0, 100); }
     return false;
 }
 
-// 밤사이 체력 회복: 기본 45 + 남은 빈 칸의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
-const NIGHT_BASE = 45;
+// 밤사이 체력 회복: 기본 55 + 남은 빈 칸의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
+const NIGHT_BASE = 55;
 function nightRecovery(g) {
     const guard = g.board.escape?.guard;
     const st = g.board.stats.filter((x) => x.id !== guard);
     const avg = (arr) => (arr.length ? arr.reduce((a, x) => a + normVal(g, x.id), 0) / arr.length : 50);
     const mood = avg(st.filter((x) => !x.negative)) - avg(st.filter((x) => x.negative));
-    // 기본 45를 먼저 채우고, 그래도 빈 칸의 40~65%(+ 분위기 ±20, 20~80%)를 더 채운다
+    // 기본 55를 먼저 채우고, 그래도 빈 칸의 40~65%(+ 분위기 ±20, 20~80%)를 더 채운다
     const pct = clamp(Math.round(rand(40, 65) + mood / 5), 20, 80);
     const base = Math.min(NIGHT_BASE, g.maxStamina - g.stamina);
     const rest = g.maxStamina - g.stamina - base;
@@ -2475,7 +2475,7 @@ function escapeChance(g, resting = false) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     if (will < 35) return 0;
     // 이제 하루에 행동을 여러 번 하므로 행동마다는 낮게, 밤(하루 마치기)에 높게
-    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4 * STEP) * (g.cond?.full ? 0.2 : g.cond?.bound ? 0.5 : 1), 0, resting ? 0.6 : 0.2 * STEP);
+    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4) * (g.cond?.full ? 0.2 : g.cond?.bound ? 0.5 : 1), 0, resting ? 0.6 : 0.2);
 }
 
 function escapeSuccess(g) {
