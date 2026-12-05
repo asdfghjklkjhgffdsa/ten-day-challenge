@@ -43,6 +43,7 @@ const CMD_CAT = {
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
+const PACE = 0.55; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
 const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
@@ -908,6 +909,13 @@ const val = (g, id) => g.values[id] ?? 0;
 function isViolent(cmd) { return !!cmd?.force && (cmd.effects?.fear ?? 0) >= 7 && (cmd.effects?.affection ?? 0) < 0; }
 function isKind(cmd) { return !!cmd && !cmd.force && ((cmd.effects?.affection ?? 0) > 0 || (cmd.effects?.comfort ?? 0) > 0); }
 function addD(d, id, n) { d[id] = (d[id] || 0) + n; }
+// 연동으로 오르는 좋은 수치(체념·호감 등)도 높을수록 덜 오름
+function damp(g, d) {
+    for (const id of Object.keys(d)) {
+        const st = g.board.stats.find((x) => x.id === id);
+        if (st && !st.negative && d[id] > 0) d[id] = Math.max(1, Math.round(d[id] * (1 - Math.max(0, val(g, id)) / 160)));
+    }
+}
 
 // ───────── 성향: 위협·폭력에 어떻게 반응하는지 (캐릭터마다 다름) ─────────
 const TEMPERS = {
@@ -946,10 +954,14 @@ function kindShift(g, cmd, deltas, refused) {
     const notes = [];
     const used = (g.used ||= {})[cmd.name] || 0;
     g.used[cmd.name] = used + 1;
+    // 같은 행동을 하루에 반복하면 (다정하든 무섭든) 효과가 줄어듦. 방 보안은 그대로
+    const rk = used === 1 ? 0.6 : used >= 2 ? 0.3 : 1;
+    if (rk < 1 && !refused) {
+        for (const id of Object.keys(deltas)) if (id !== g.board.escape?.guard && deltas[id]) deltas[id] = Math.round(deltas[id] * rk) || Math.sign(deltas[id]);
+        notes.push(used === 1 ? '오늘 두 번째라 덜함' : '같은 걸 또 해서 무뎌짐');
+    }
     if (!isKind(cmd) || refused) return notes;
     let k = WARMTHS[g.board.warmth]?.mult ?? 1;
-    if (used === 1) { k *= 0.6; notes.push('오늘 두 번째라 덜 와닿음'); }
-    else if (used >= 2) { k *= 0.3; notes.push('같은 걸 또 해서 시큰둥'); }
     if (has(g, 'wariness')) {
         if (val(g, 'wariness') >= 70) { k *= 0.6; notes.push('경계해서 잘 안 받아들임'); }
         else if (val(g, 'wariness') <= 30) k *= 1.2;
@@ -977,6 +989,9 @@ function temperShift(g, deltas) {
     else m('escape', 0.7);
 }
 
+// 공포가 체념으로 바뀌는 정도: 겁많음 1.5 · 보통 1 · 침착함 0.7 · 반항적 0.5
+function temperFearK(g) { return { timid: 1.5, stoic: 0.7, defiant: 0.5 }[g.board.temper] ?? 1; }
+
 // 행동 직후 연동: { deltas, notes[] }
 function actionDrift(g, cmd, refused) {
     const d = {}, notes = [];
@@ -992,11 +1007,15 @@ function actionDrift(g, cmd, refused) {
             if ((g.violence || 0) > 0) { addD(d, 'wariness', 1); notes.push('때린 날이라 의심'); }
         }
         if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
+        // 공포가 클수록 행동마다 체념으로 바뀜: 공포 70+ → +1, 85+ → +2, 95+ → +3 (성향 배율)
+        const f = val(g, 'fear'), conv = f >= 95 ? 3 : f >= 85 ? 2 : f >= 70 ? 1 : 0;
+        if (conv) { addD(d, 'resignation', Math.max(1, Math.round(conv * temperFearK(g)))); if (conv >= 2) notes.push('겁에 질려 체념'); }
     } else {
         if (isKind(cmd) && !refused && val(g, 'stress') >= 60) { addD(d, 'comfort', 2); addD(d, 'stress', -2); notes.push('지쳐 있던 차에 위로'); }
         if (refused && has(g, 'stress')) { addD(d, 'stress', 2); notes.push('거절당해 어색함'); }
     }
     for (const k of Object.keys(d)) if (!has(g, k)) delete d[k];
+    damp(g, d);
     return { deltas: d, notes };
 }
 
@@ -1007,12 +1026,17 @@ function nightDrift(g) {
         const c = condOf(g), fed = c.hunger < 50, clean = c.dirt < 45, beaten = (g.violence || 0) > 0;
         if (!beaten) { addD(d, 'fear', fed && clean ? -6 : -3); notes.push('공포가 조금 가라앉음'); }
         if (val(g, 'fear') >= 70) { addD(d, 'escape', -3); notes.push('너무 무서워 엄두를 못 냄'); }
-        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
+        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50 && val(g, 'affection') < 40) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
+        // 정이 들수록 떠나고 싶은 마음이 줄어듦: 호감 40+ → -2, 60+ → -4
+        if (val(g, 'affection') >= 60) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
+        else if (val(g, 'affection') >= 40) addD(d, 'escape', -2);
         if (g.board.temper === 'defiant' && beaten && val(g, 'resignation') < 50) { addD(d, 'escape', 2); notes.push('분해서 잠을 못 이룸'); }
-        if (val(g, 'resignation') >= 50) addD(d, 'escape', -2);
-        if (val(g, 'fear') >= 50 && val(g, 'escape') <= 40) { addD(d, 'resignation', 3); notes.push('체념이 깊어짐'); }
+        // 밤사이 공포 → 체념: 공포 50 → +1, 70 → +2, 90 → +3 (성향 배율)
+        if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 30) / 20) * temperFearK(g)))); notes.push('공포가 체념으로'); }
+        // 체념이 쌓일수록 탈출 의지가 꺾임: 체념 20마다 -1
+        if (val(g, 'resignation') >= 20) addD(d, 'escape', -Math.floor(val(g, 'resignation') / 20));
         if (val(g, 'affection') >= 30) addD(d, 'resignation', 1);
-        if (!beaten && fed) addD(d, 'wariness', -2);
+        if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
         if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
     } else {
@@ -1023,6 +1047,7 @@ function nightDrift(g) {
     if (!g.kindToday && val(g, 'affection') > 10) { addD(d, 'affection', -1); notes.push('하루 종일 다정함이 없었음'); }
     g.violence = 0; g.used = {}; g.kindToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
+    damp(g, d);
     return { deltas: d, notes };
 }
 
@@ -1077,7 +1102,9 @@ function expectRange(g, cmd, odds = commandOdds(g, cmd)) {
         const react = id === g.board.escape?.guard ? 1 : odds.mult;
         const one = (r) => {
             let d = base * (mult[id] ?? 1) * react * r;
+            if (id !== g.board.escape?.guard) d *= PACE; // 10일 동안 천천히 쌓이도록 전체 속도
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
+            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 200; // 공포 같은 것도 끝으로 갈수록 덜 오름
             return Math.round(d) || Math.sign(base);
         };
         const a = one(0.7), b = one(1.3);
@@ -1108,7 +1135,9 @@ function rollCommand(g, cmd) {
             const react = id === g.board.escape?.guard ? 1 : odds.mult;
             let d = base * (mult[id] ?? 1) * react * rand(0.7, 1.3) * (crit ? 1.6 : 1);
             // 높을수록 잘 안 오름 (체감)
+            if (id !== g.board.escape?.guard) d *= PACE; // 10일 동안 천천히 쌓이도록 전체 속도
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
+            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 200; // 공포 같은 것도 끝으로 갈수록 덜 오름
             deltas[id] = Math.round(d) || Math.sign(base);
         }
     }
