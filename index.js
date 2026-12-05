@@ -75,8 +75,8 @@ const SHOP = [
     { id: 'observe', kind: 'perk', price: 10000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
     { id: 'heavylock', kind: 'perk', price: 5000, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
     { id: 'bed', kind: 'perk', price: 6000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
-    { id: 'rope', kind: 'tool', price: 1000, name: 'Rope', name_ko: '밧줄', desc_ko: '감금 모드: 손 묶어두기 · 완전 결박하기를 쓸 수 있어요' },
-    { id: 'gag', kind: 'tool', price: 500, name: 'Gag', name_ko: '재갈', desc_ko: '감금 모드: 재갈 물리기를 쓸 수 있어요' },
+    { id: 'rope', kind: 'tool', price: 500, name: 'Rope', name_ko: '밧줄', desc_ko: '감금 모드: 손 묶어두기 · 완전 결박하기를 쓸 수 있어요' },
+    { id: 'gag', kind: 'tool', price: 300, name: 'Gag', name_ko: '재갈', desc_ko: '감금 모드: 재갈 물리기를 쓸 수 있어요' },
     { id: 'cctv', kind: 'perk', price: 12000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
 ];
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
