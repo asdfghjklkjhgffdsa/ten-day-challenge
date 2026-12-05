@@ -49,9 +49,9 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 // 실제로 드는 체력 = 기본 체력 + 관계에 따라 0~5
 // 이 행동이 잘 먹히는 사이(반응 점수 +10 이상)면 그대로, 싫어할수록 더 듦 (점수 -50이면 +5)
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
-function costOf(g, cmd) { return cmd.cost + extraCost(reactScore(g, cmd)); }
-function freeCost(g) { return FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 6; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
+function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
+const CMD_VER = 7; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -560,7 +560,7 @@ function confineTemplate(ch) {
     const cmds = [
         // react: 이 명령이 먹히는지 볼 때 참고하는 수치(+면 높을수록 잘 먹힘, -면 높을수록 안 먹힘)
         // force: 캐릭터가 거절할 수 없는 행동(플레이어 혼자 하거나 강제로 하는 것) — 수치는 효과 크기에만 영향
-        ['Bring a meal', '식사 가져다주기', 'Bring food into the room', '방에 먹을 것을 가져다준다', 5, {}, { wariness: -3, fear: -2, affection: 2 }, { wariness: -1, affection: 1 }],
+        ['Bring a meal', '식사 가져다주기', 'Bring food into the room', '방에 먹을 것을 가져다준다', 5, {}, { wariness: -3, fear: -2, affection: 2 }, { wariness: -1, affection: 1 }, false, { feed: true }],
         ['Talk to them', '말 걸기', 'Sit down and talk', '앉아서 말을 건다', 5, {}, { wariness: -3, affection: 2, escape: -1 }, { wariness: -1, affection: 1, fear: -0.5 }],
         ['Check the locks', '문단속 점검', 'Check the door, the window and the locks', '문·창문·자물쇠를 점검한다', 5, {}, { security: 25 }, {}, true],
         ['Intimidate', '겁주기', 'Make it clear what happens if they try to leave', '도망치면 어떻게 되는지 똑똑히 알려준다', 10, {}, { fear: 10, escape: -8, wariness: 5, affection: -5 }, { fear: 1, resignation: 0.5 }, true],
@@ -583,7 +583,7 @@ function confineTemplate(ch) {
         ['Tell them to wash up', '씻으라고 하기', 'Bring towels and tell them to go wash up', '수건을 건네고 씻고 오라고 한다', 5, {}, { resignation: 2, wariness: -1, fear: -1 }, { resignation: 1, wariness: -0.5 }, false, { clean: 'self' }],
         ['Wash them', '씻겨주기', 'Help them wash up with warm water and a towel', '따뜻한 물과 수건으로 씻겨준다', 15, { affection: 20 }, { affection: 4, wariness: -3, fear: -2, resignation: 2 }, { affection: 1.5, wariness: -1.5, fear: -0.5 }, false, { clean: 'full' }],
         ['Give them a change of clothes', '갈아입을 옷 주기', 'Bring clean clothes for them to change into', '깨끗한 갈아입을 옷을 가져다준다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -0.5, affection: 0.5 }, false, { clothes: true }],
-        ['Eat together', '같이 밥 먹기', 'Sit down and share a meal with them', '같이 앉아서 밥을 먹는다', 10, { affection: 15 }, { wariness: -5, fear: -2, affection: 5, resignation: 2 }, { affection: 1, wariness: -1 }],
+        ['Eat together', '같이 밥 먹기', 'Sit down and share a meal with them', '같이 앉아서 밥을 먹는다', 10, { affection: 15 }, { wariness: -5, fear: -2, affection: 5, resignation: 2 }, { affection: 1, wariness: -1 }, false, { feed: true }],
         ['Play a game together', '같이 게임하기', 'Play cards or a board game together', '카드나 보드게임을 같이 한다', 10, { affection: 20 }, { affection: 5, wariness: -3, escape: -2, resignation: 2 }, { affection: 1, wariness: -0.5 }],
         // ── 스킨십 (호감 조건) ──
         ['Pat their head', '머리 쓰다듬기', 'Gently pat their head', '머리를 살며시 쓰다듬는다', 5, { affection: 15 }, { affection: 3, fear: -2, wariness: 2 }, { affection: 1, wariness: -1, fear: -0.5 }],
@@ -691,6 +691,7 @@ function normCond(c) {
     if (typeof c.bound === 'boolean') o.bound = c.bound;
     if (c.clean === 'self' || c.clean === 'full') o.clean = c.clean;
     if (c.clothes === true) o.clothes = true;
+    if (c.feed === true) o.feed = true;
     return Object.keys(o).length ? { cond: o } : {};
 }
 
@@ -814,9 +815,20 @@ function statusBlock(g) {
 
 // ── 캐릭터 상태 (옷 · 결박 · 청결 · 체력) — 장면이 이어지도록 AI에 같이 보낸다 ──
 const DIRT_PER_DAY = 20;
+const HUNGER_PER_DAY = 25; // 하루마다 쌓임. 식사하면 0
+// 배고픔 50 이상이면 체력이 더 듦: 50~59 +5%, 60~69 +10% … 100 +30%
+function hungerMult(g) {
+    const h = g?.cond?.hunger ?? 0;
+    return g?.board?.mode === 'confine' && h >= 50 ? 1 + (Math.floor((h - 50) / 10) + 1) * 0.05 : 1;
+}
+function hungerLevel(h, en) {
+    const i = h < 20 ? 0 : h < 50 ? 1 : h < 75 ? 2 : 3;
+    return (en ? ['Full', 'A little peckish', 'Hungry', 'Starving'] : ['없음', '출출함', '배고픔', '굶주림'])[i];
+}
 function charName(g) { return g.charName || 'the character'; }
 function condOf(g) {
     if (!g.cond) g.cond = { outfit: '', outfit_ko: '', bound: false, dirt: 0 };
+    if (!Number.isFinite(g.cond.hunger)) g.cond.hunger = 0;
     return g.cond;
 }
 function dirtLevel(d, en) {
@@ -836,6 +848,7 @@ function condBlock(g) {
         `- Wearing: ${c.outfit || '(not described yet — decide something fitting and keep it)'}`,
         confine || c.bound ? `- Hands: ${c.bound ? 'BOUND (tied up, cannot use their hands freely)' : 'free'}` : '',
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
+        confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
 }
 function applyCond(g, cond, refused) {
@@ -844,6 +857,7 @@ function applyCond(g, cond, refused) {
     if (typeof cond.bound === 'boolean' && (!refused || cond.bound === false)) c.bound = cond.bound;
     if (refused) return;
     if (cond.clean) c.dirt = cond.clean === 'full' ? 0 : Math.min(c.dirt, 5);
+    if (cond.feed) c.hunger = 0;
     if (cond.clothes) { c.outfit = 'a clean change of clothes the player just brought (describe it)'; c.outfit_ko = '플레이어가 가져온 깨끗한 옷'; }
 }
 function condSide(g) {
@@ -852,8 +866,9 @@ function condSide(g) {
         ['옷', c.outfit_ko || c.outfit || '아직 모름'],
         confine || c.bound ? ['손', c.bound ? '묶임' : '풀림'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
+        confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
     ].filter(Boolean);
-    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${k === '손' && c.bound ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
+    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${k === '손' && c.bound ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
 
 function applyDeltas(g, deltas) {
@@ -1900,7 +1915,7 @@ async function afterAction(g, ch, newDay) {
     if (!newDay) return;
     const prevDay = g.day - 1;
     let decay = '';
-    if (g.board.mode === 'confine') condOf(g).dirt = clamp(condOf(g).dirt + DIRT_PER_DAY, 0, 100);
+    if (g.board.mode === 'confine') { const c = condOf(g); c.dirt = clamp(c.dirt + DIRT_PER_DAY, 0, 100); c.hunger = clamp(c.hunger + HUNGER_PER_DAY, 0, 100); }
     const guard = g.board.escape?.guard;
     if (guard && guard in g.values) {
         const before = g.values[guard];
