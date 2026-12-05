@@ -121,6 +121,7 @@ function store() {
     if (o.lang !== 'en') o.lang = 'ko';
     if (typeof o.profile !== 'string') o.profile = '';
     if (typeof o.transProfile !== 'string') o.transProfile = '';
+    if (typeof o.autoTrans !== 'boolean') o.autoTrans = false;
     if (typeof o.transPrompt !== 'string' || !o.transPrompt.trim() || o.transPrompt.trim() === OLD_TRANS_PROMPT) o.transPrompt = DEFAULT_TRANS_PROMPT;
     if (o.mode !== 'free') o.mode = 'confine';
     // 소지금·소지품: 페르소나 공통
@@ -316,6 +317,19 @@ function stripThinking(t) {
 
 // 글자 수 한도에 걸려 끊긴 글은 마지막으로 끝난 문장까지만 남긴다
 // 장면 맨 앞에 붙는 제목 줄 ([제목], 【제목】, # 제목, **제목**)은 떼어냄
+// 장면 뒤에 AI가 상태창(날짜·장소 줄, [OO's State], 수치 목록)을 따라 붙이면 그 부분부터 잘라냄
+function stripStatusTail(text) {
+    const t = String(text || '');
+    const lines = t.split('\n');
+    const head = /^\s*(?:🗓|📅|📍|⏰|\[[^\]\n]{0,40}(?:State|Status|Condition|Security|상태|상황)[^\]\n]{0,40}\]|(?:[-*]\s*)?\**[A-Za-z가-힣' ]{2,30}\**\s*[:：]\s*-?\d+\s*\/\s*100)/i;
+    let pos = 0;
+    for (let i = 0; i < lines.length; i++) {
+        if (pos > t.length * 0.3 && head.test(lines[i])) return lines.slice(0, i).join('\n').replace(/[\s\-—*_]+$/, '').trim();
+        pos += lines[i].length + 1;
+    }
+    return t;
+}
+
 function stripLeadTitle(text) {
     let t = String(text || '').replace(/^\s+/, '');
     for (let i = 0; i < 2; i++) {
@@ -1039,6 +1053,7 @@ Player's role: ${g.board.playerRole}
 Rules:
 - Write in ${outLang(g.lang)}, ${len} of novel-style prose. Always include ${ch.name}'s dialogue.
 - Do not put a title, heading or label at the top (no [Title], 【…】, # or bold header). Start directly with the prose.
+- Output only the scene prose (plus the tag lines asked for). No status panel, date/time/location line, stat list or info box — the game shows those itself, even if other instructions ask for one.
 ${confine}- ${ch.name}'s attitude, tone and distance must match the current stat levels (the states in parentheses). When stats are low, they do not open up easily.
 - Keep ${ch.name}'s condition consistent from scene to scene: clothes, bound hands, hygiene and energy (the energy is ${ch.name}'s own physical energy — when it is low they look and act tired).
 - Never mention numbers or game terms like "affection points".
@@ -1130,6 +1145,14 @@ async function translateEntry(g, ch, entry) {
         entry.koError = err.message || String(err);
     }
     translatingId = null;
+}
+
+// 자동 번역: 영어 판에서 켜 두면 글이 나오자마자 한글로 번역
+async function autoTranslate(g, ch, entry) {
+    if (g.lang !== 'en' || !store().options.autoTrans || !entry?.text || entry.error || entry.ko) return;
+    busy = true; render();
+    await translateEntry(g, ch, entry);
+    busy = false; persist(g); render();
 }
 
 // ───────────────────────── UI ─────────────────────────
@@ -1298,6 +1321,7 @@ function onChange(e) {
     }
     if (id === 'tdc-profile') { o.profile = e.target.value; save(); }
     if (id === 'tdc-trans-profile') { o.transProfile = e.target.value; save(); }
+    if (id === 'tdc-autotrans') { o.autoTrans = e.target.checked; save(); render(); }
     if (id === 'tdc-ctx') { o.ctx = e.target.value === 'full' ? 'full' : 'save'; save(); }
     if (id === 'tdc-preset') { o.presetSrc = e.target.value; delete o.usePreset; save(); render(); }
     if (id === 'tdc-relation') { o.noRelation = !e.target.checked; save(); render(); }
@@ -1437,6 +1461,7 @@ function transSettings() {
     const o = store().options;
     const text = drafts.transPrompt ?? o.transPrompt;
     return `<div class="tdc-group">
+  <label class="tdc-check"><input type="checkbox" id="tdc-autotrans" ${o.autoTrans ? 'checked' : ''}> 자동 번역 (영어 판에서 글이 나오면 바로 한글로)</label>
   <label>한글 번역용 연결</label>
   ${profileSelect('tdc-trans-profile', o.transProfile, '실리 메인 API')}
   <label>번역 프롬프트 <span class="tdc-dim">({{char}}, {{user}} 사용 가능)</span></label>
@@ -1535,6 +1560,10 @@ function entryBody(g, e) {
 // 예전 감금 판에 새로 생긴 명령 버튼을 붙여 줌 (한 번만)
 function upgradeBoard(g, ch) {
     const b = g.board;
+    if (!g.tailClean) { // 예전 장면에 붙은 상태창 떼기 (한 번만)
+        for (const e of g.log) if (e.text && !e.ending) e.text = stripStatusTail(e.text);
+        g.tailClean = true; persist(g);
+    }
     // 예전 판: 명령 비용 2배로 (한 번만)
     // 체력 2배를 했던 판(costVer 2)은 원래 값으로 되돌림
     if ((b.costVer || 1) < COST_VER) {
@@ -1611,7 +1640,7 @@ ${o.cmdHide ? '' : `<div class="tdc-cmds ${o.cmdInfo ? 'info' : ''}">${cmds}<div
   <button class="tdc-cmd rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 줄어든 체력의 일부(%)가 랜덤으로 회복돼요 (캐릭터 분위기가 좋을수록 더)"><span class="tdc-cmd-name">하루 마치기<small class="tdc-cost gain">회복</small></span><span class="tdc-cmd-sub">다음 날 · 줄어든 체력의 40~65% 회복 (분위기에 따라 ±)</span></button>
 </div>`}
 ${g.ended ? `<div class="tdc-free"><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button><button class="tdc-btn" data-a="switch" ${busy ? 'disabled' : ''}>첫 화면으로</button></div>` : ''}
-<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button>${o.cmdHide ? '' : `<button class="tdc-tog ${o.cmdInfo ? 'on' : ''}" data-a="cmdinfo" title="효과·조건 자세히 보기">ⓘ</button>`}<input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임이 끝났어요. 메뉴에서 새로 시작할 수 있어요' : `직접 행동 (체력${freeCost(g)} · 반응 ${freeOddsTxt(g)}) — 예: 우산을 씌워준다`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button></div>
+<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button>${o.cmdHide ? '' : `<button class="tdc-tog ${o.cmdInfo ? 'on' : ''}" data-a="cmdinfo" title="효과·조건 자세히 보기">ⓘ</button>`}${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 켜 두면 글이 나오자마자 한글로 번역해요">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}<input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임이 끝났어요. 메뉴에서 새로 시작할 수 있어요' : `직접 행동 (체력${freeCost(g)} · 반응 ${freeOddsTxt(g)}) — 예: 우산을 씌워준다`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button></div>
 ${menuOpen ? renderMenu(g) : ''}`;
 }
 
@@ -1717,6 +1746,12 @@ async function onClick(e) {
         case 'rest': if (g) await doRest(g, ch); break;
         case 'cmdhide': { const o = store().options; o.cmdHide = !o.cmdHide; save(); render(); break; }
         case 'cmdinfo': { const o = store().options; o.cmdInfo = !o.cmdInfo; save(); render(); break; }
+        case 'autotrans': {
+            const o = store().options; o.autoTrans = !o.autoTrans; save(); render();
+            toastr.info(o.autoTrans ? '자동 번역을 켰어요. 새 글이 나오면 바로 한글로 번역해요' : '자동 번역을 껐어요. 글 아래 번역 버튼으로 번역할 수 있어요', '10일 챌린지');
+            if (o.autoTrans && g && !busy) { const last = [...g.log].reverse().find((e) => e.text); if (last && !last.ko) await autoTranslate(g, ch, last); }
+            break;
+        }
         case 'free': await doFree(); break;
         case 'reroll': if (g) await doReroll(g, ch); break;
         case 'shop': shopOpen = !shopOpen; menuOpen = false; editOpen = false; render(); break;
@@ -1826,7 +1861,7 @@ async function narrate(g, ch, entry, header, extra = '') {
     busy = true; render();
     try {
         const { text, gist, outfit } = takeGist(await ai(narrationSystem(g, ch, !!entry.ending), narrationPrompt(g, header, extra), entry.ending ? clamp(narrTokens() + 3000, 1500, 16000) : narrTokens(), undefined, presetNamesOf(g, ch)));
-        entry.text = stripLeadTitle(text); entry.gist = gist; setOutfit(g, outfit);
+        entry.text = stripStatusTail(stripLeadTitle(text)); entry.gist = gist; setOutfit(g, outfit);
         entry.error = null;
         entry.ko = ''; entry.koError = null;
         if (!entry.text) entry.error = 'AI가 빈 답을 줬어요';
@@ -1834,8 +1869,8 @@ async function narrate(g, ch, entry, header, extra = '') {
         console.error('[10일 챌린지]', err);
         entry.error = err.message || String(err);
     }
-    // 번역은 자동으로 하지 않음 — 장면 아래 🌐 번역 버튼을 눌렀을 때만
     busy = false; persist(g); render();
+    if (!entry.ending) await autoTranslate(g, ch, entry); // 엔딩은 태그를 뗀 뒤에 번역
 }
 
 function pushLog(g, entry) {
@@ -2043,7 +2078,7 @@ async function doFree() {
             if (neg) clean[neg.id] = Math.round(rand(2, 5));
         }
         const gt = takeGist(body);
-        entry.text = stripLeadTitle(gt.text); entry.gist = gt.gist; setOutfit(g, gt.outfit);
+        entry.text = stripStatusTail(stripLeadTitle(gt.text)); entry.gist = gt.gist; setOutfit(g, gt.outfit);
         if (!entry.text) throw new Error('AI가 빈 답을 줬어요');
         const { changes, events } = applyDeltas(g, clean);
         entry.changes = describeChanges(g, changes) || '변화 없음';
@@ -2056,6 +2091,7 @@ async function doFree() {
     busy = false;
     const newDay = entry.error ? false : advanceTime(g, fcost);
     persist(g); render();
+    await autoTranslate(g, ch, entry);
     if (!entry.error && await maybeEscape(g, ch)) return;
     await afterAction(g, ch, newDay);
 }
@@ -2138,6 +2174,7 @@ End the scene with a short, evocative title for this ending in 【】 (a real na
     }
     if (entry.text) grantReward(g, entry, grade);
     persist(g); render();
+    await autoTranslate(g, ch, entry);
 }
 
 // 전체 초기화: 모든 캐릭터의 진행 파일 + 소지금·포인트·물건

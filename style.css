@@ -109,6 +109,7 @@
     border: 1px solid var(--SmartThemeBorderColor, #555); background: none;
 }
 #tdc-root .tdc-tog.on { background: var(--SmartThemeQuoteColor, #c78); color: #111; border-color: transparent; }
+#tdc-root .tdc-tog.tdc-tog-txt { width: auto; padding: 0 .55em; white-space: nowrap; font-size: .8em; }
 #tdc-root .tdc-free input { flex: 1; }
 
 #tdc-root .tdc-menu {
