@@ -106,7 +106,10 @@ function costOf(g, cmd) {
 }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * (g?.board?.mode === 'confine' ? STEP : 1) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
 const CMD_VER = 15; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
-const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
+// 코드는 원문 대신 SHA-256으로만 둠
+const ADMIN_HASH = 'c775e7b757ede630cd0aa1113bd102661ab38829ca52a6422ab782862f268646'; // 테스트용 관리자 모드 (숨김: [😎] 칸에 입력)
+const SPICY_HASH = 'd2bb4234a35de024aa39ba2826d980dd9f2b0efb91ff978264ddf699aeaff68d'; // 폭력·스킨십 버튼 열기
+async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
 // kind: gift(캐릭터에게 주는 소모품) · potion(캐릭터 체력 회복) · perk(한 번 사면 영구)
@@ -1043,6 +1046,7 @@ function applyDeltas(g, deltas) {
 // 행동 하나의 직접 효과 말고, 지금 상태에 따라 다른 수치가 같이 흔들린다.
 const has = (g, id) => id in g.values;
 const val = (g, id) => g.values[id] ?? 0;
+function spicyLocked(c) { return !!c && !store().spicy && (isViolent(c) || catOf(c) === 'touch'); } // [😎] 코드를 넣기 전엔 폭력·스킨십 버튼이 없음
 function isViolent(cmd) { return !!cmd?.force && (cmd.effects?.fear ?? 0) >= 7 && (cmd.effects?.affection ?? 0) < 0; }
 function isKind(cmd) { return !!cmd && !cmd.force && ((cmd.effects?.affection ?? 0) > 0 || (cmd.effects?.comfort ?? 0) > 0); }
 function addD(d, id, n) { d[id] = (d[id] || 0) + n; }
@@ -1793,7 +1797,7 @@ function applyCmdJson(ch, g) {
 
 function adminBox() {
     const m = store();
-    if (!m.admin) return `<div class="tdc-row tdc-admin"><input id="tdc-admin-code" type="password" placeholder="관리자 코드" value="${esc(drafts.admin)}" ${busy ? 'disabled' : ''}><button class="tdc-btn" data-a="admin-on" ${busy ? 'disabled' : ''}>관리자 모드</button></div>`;
+    if (!m.admin) return ''; // 관리자 모드는 숨김 ([😎] 칸으로만 켬)
     const v = Number.isFinite(m.adminAff) ? m.adminAff : '';
     return `<div class="tdc-group tdc-admin"><b>관리자 모드 켜짐 (테스트용)</b>
     <span class="tdc-dim">소지금 ${won(ADMIN_MONEY)}으로 시작해요. 끄면 켜기 전 소지금·물건으로 돌아가요.</span>
@@ -1801,9 +1805,19 @@ function adminBox() {
     <div class="tdc-row"><input id="tdc-admin-aff" type="number" min="-100" max="100" step="1" value="${v}" placeholder="랜덤" ${busy ? 'disabled' : ''}><button class="tdc-btn" data-a="admin-off" ${busy ? 'disabled' : ''}>관리자 모드 끄기</button></div></div>`;
 }
 
+// [😎] 칸: 맞는 코드면 폭력·스킨십 버튼이 열리고(한 번 넣으면 저장), 관리자 코드면 관리자 모드
+function keyBox() {
+    return `<div class="tdc-row tdc-key"><span>[😎]${store().spicy ? ' ✓' : ''}</span><input id="tdc-admin-code" type="password" placeholder="소문자 띄어쓰기 없음" value="${esc(drafts.admin)}" ${busy ? 'disabled' : ''}><button class="tdc-btn" data-a="key" ${busy ? 'disabled' : ''}>확인</button></div>`;
+}
+async function enterKey() {
+    const m = store();
+    const h = await sha256(drafts.admin.trim());
+    if (h === SPICY_HASH) { m.spicy = true; drafts.admin = ''; save(); toastr.success('열렸어요', '10일 챌린지'); render(); return; }
+    if (h === ADMIN_HASH && !m.admin) { adminOn(); return; }
+    toastr.error('코드가 틀렸어요', '10일 챌린지');
+}
 function adminOn() {
     const m = store();
-    if (drafts.admin.trim() !== ADMIN_CODE) { toastr.error('코드가 틀렸어요', '10일 챌린지'); return; }
     m.adminPrev = { money: m.money, points: m.points, inv: { ...m.inv } };
     m.admin = true; m.money = ADMIN_MONEY; drafts.admin = '';
     save(); toastr.success('관리자 모드를 켰어요', '10일 챌린지'); render();
@@ -1882,7 +1896,7 @@ function render() {
     } else if (state === 'error') {
         inner = `${headSimple(ch)}<div class="tdc-setup"><p class="tdc-err">진행 파일을 불러오지 못했어요. 실리 서버 연결을 확인해 주세요.</p><div class="tdc-row"><button class="tdc-btn tdc-primary" data-a="retry">다시 시도</button></div></div>`;
     } else {
-        inner = state && !picking ? renderGame(state, ch) : renderSetup(ch, state);
+        inner = !store().adult?.[ch.avatar] ? renderAdultGate(ch) : state && !picking ? renderGame(state, ch) : renderSetup(ch, state);
     }
     const logEl0 = root.querySelector('.tdc-log');
     const stick = !logEl0 || logEl0.scrollHeight - logEl0.scrollTop - logEl0.clientHeight < 40;
@@ -1904,6 +1918,10 @@ function render() {
     if (cmdsEl) cmdsEl.scrollTop = cmdsScroll;
 }
 
+// 캐릭터마다 한 번: 19세 이상 확인을 체크해야 열림
+function renderAdultGate(ch) {
+    return `${headSimple(ch)}<div class="tdc-setup"><label class="tdc-row"><input type="checkbox" data-a="adult"> 이 캐릭터는 19세 이상입니다</label><p class="tdc-dim">체크하면 이 캐릭터로 10일 챌린지가 열려요.</p></div>`;
+}
 function avatarUrl(ch) { return `/thumbnail?type=avatar&file=${encodeURIComponent(ch.avatar)}`; }
 function headSimple(ch) {
     return `<div class="tdc-head"><img class="tdc-ava" src="${avatarUrl(ch)}" alt=""><div class="tdc-title">10일 챌린지<small>${esc(ch.name)} · 소지금 ${won(store().money)}</small></div><button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="close">✕</button></div>`;
@@ -2035,6 +2053,7 @@ function renderSetup(ch, g) {
   <label>프리셋 프롬프트 글</label>
   ${presetSelect()}
   ${cmdEditor(ch, g)}
+  ${keyBox()}
   ${g && !g.ended ? '' : `<div class="tdc-row">
     <button class="tdc-btn tdc-primary" data-a="${g ? 'restart' : 'basic'}" ${busy ? 'disabled' : ''}>${busy ? '준비 중…' : '처음부터 시작'}</button>
   </div>`}
@@ -2126,6 +2145,7 @@ const TOGGLE_CMDS = {
 };
 function cmdShown(g, c) {
     if (missingTool(g, c)) return false; // 도구가 없으면 버튼 자체가 없음
+    if (spicyLocked(c)) return false;
     const f = TOGGLE_CMDS[c.name];
     return !f || g.board.mode !== 'confine' || !!f(condOf(g));
 }
@@ -2297,7 +2317,8 @@ async function onClick(e) {
         case 'cmdjson-reset': resetCmdJson(); break;
         case 'cmdjson-apply': applyCmdJson(ch, g); break;
         case 'fav': toggleFav(btn.dataset.kind === 'persona' ? 'persona' : 'char', btn.dataset.k); render(); break;
-        case 'admin-on': adminOn(); break;
+        case 'key': await enterKey(); break;
+        case 'adult': { const m = store(); (m.adult ||= {})[ch.avatar] = true; save(); render(); break; }
         case 'admin-off': adminOff(); break;
         case 'basic': await doSetup(ch); break;
         case 'cmd': if (g) await doCommand(g, ch, +btn.dataset.i); break;
@@ -2559,7 +2580,7 @@ async function doCommand(g, ch, i) {
 
 async function runCommand(g, ch, cmd) {
     const cost = costOf(g, cmd); // 수치가 바뀌기 전 관계로 계산
-    if (busy || g.ended || g.stamina < cost || missingTool(g, cmd)) return;
+    if (busy || g.ended || g.stamina < cost || missingTool(g, cmd) || spicyLocked(cmd)) return;
     await ensureTraits(g, ch);
     const { refused, crit, deltas, score } = rollCommand(g, cmd);
     if (isViolent(cmd) && g.board.mode === 'confine') temperShift(g, deltas);
@@ -2596,7 +2617,7 @@ async function doRest(g, ch) {
 // 직접 입력 분류: 어떤 버튼과 비슷한지 + 관계에서 얼마나 큰 걸음인지 (아주 짧은 AI 호출)
 // → 잠긴 버튼을 직접 입력으로 우회하거나, 목록에 없는 큰 행동을 쉽게 성공하는 걸 막는다
 async function classifyFree(g, ch, text) {
-    const cmds = allCmds(g).filter((c) => !missingTool(g, c));
+    const cmds = allCmds(g).filter((c) => !missingTool(g, c) && !spicyLocked(c));
     const list = cmds.map((c, i) => `${i + 1}. ${c.name} — ${c.desc}`).join('\n');
     const out = await ai('You classify a player action in a text game. Output only the tag, nothing else.',
         `[Commands]\n${list}\n\n[Player's action — may be in Korean]\n${text}\n\n[Current relationship]\n${statusBlock(g)}\n\nReply with exactly one line: <<CMD n INT k>>\n- n: the number of the command this action is essentially the same as (or a variant of), or 0 if none.\n- k: how big a step this action is for ${ch.name} given the current relationship: 1 = casual/everyday, 2 = personal or intimate, 3 = very intimate, extreme or a huge ask.`, 60);
