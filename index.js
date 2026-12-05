@@ -94,7 +94,12 @@ function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 // 관계에 따른 추가 체력은 캐릭터가 마음을 써야 하는 행동(상호작용·함께하기·스킨십)에만. 돌보기·통제는 기본값 그대로
 function moodCost(cmd) { return !cmd.force && !cmd.item && ['talk', 'together', 'touch'].includes(catOf(cmd)); }
 // 배고프면 드는 체력↑ — 단, 먹이는 행동에는 안 붙음
-function costOf(g, cmd) { return Math.round((cmd.cost + (moodCost(cmd) ? extraCost(reactScore(g, cmd)) : 0)) * (cmd.cond?.feed || cmd.cond?.snack ? 1 : hungerMult(g))); }
+// 감금 모드: 다정한 행동은 체력이 덜(×0.8), 강압적인 행동은 더(×1.3) 듦 — 버티고 저항하느라 기운이 빠짐
+const KIND_COST = 0.8, FORCE_COST = 1.3, REFUSED_COST = 1.2;
+function costOf(g, cmd) {
+    const tone = g?.board?.mode === 'confine' && !cmd.item ? (cmd.force ? FORCE_COST : isKind(cmd) ? KIND_COST : 1) : 1;
+    return Math.round((cmd.cost + (moodCost(cmd) ? extraCost(reactScore(g, cmd)) : 0)) * tone * (cmd.cond?.feed || cmd.cond?.snack ? 1 : hungerMult(g)));
+}
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
 const CMD_VER = 15; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
@@ -2545,7 +2550,7 @@ async function runCommand(g, ch, cmd) {
     const ate = applyCond(g, cmd.cond, refused && !cmd.force);
     if (ate > 0) kindNotes.push(`먹고 기운 차림 (체력 +${ate})`);
     const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + ([...kindNotes, ...drift.notes].length ? ` · ${[...kindNotes, ...drift.notes].join(', ')}` : '') });
-    const newDay = advanceTime(g, refused ? Math.ceil(cost / 3) : cost);
+    const newDay = advanceTime(g, refused ? Math.ceil(cost * REFUSED_COST) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
     addEvents(g, entry, events);
     persist(g); render();
