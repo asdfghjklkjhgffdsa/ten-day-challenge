@@ -91,7 +91,10 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 // 실제로 드는 체력 = 기본 체력 + 관계에 따라 0~5
 // 이 행동이 잘 먹히는 사이(반응 점수 +10 이상)면 그대로, 싫어할수록 더 듦 (점수 -50이면 +5)
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
-function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
+// 관계에 따른 추가 체력은 캐릭터가 마음을 써야 하는 행동(상호작용·함께하기·스킨십)에만. 돌보기·통제는 기본값 그대로
+function moodCost(cmd) { return !cmd.force && !cmd.item && ['talk', 'together', 'touch'].includes(catOf(cmd)); }
+// 배고프면 드는 체력↑ — 단, 먹이는 행동에는 안 붙음
+function costOf(g, cmd) { return Math.round((cmd.cost + (moodCost(cmd) ? extraCost(reactScore(g, cmd)) : 0)) * (cmd.cond?.feed || cmd.cond?.snack ? 1 : hungerMult(g))); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
 const CMD_VER = 15; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
@@ -977,10 +980,14 @@ function applyCond(g, cond, refused) {
     if (typeof cond.gag === 'boolean' && (!refused || cond.gag === false)) c.gag = cond.gag;
     if (refused) return;
     if (cond.clean) c.dirt = cond.clean === 'full' ? 0 : Math.min(c.dirt, 5);
+    // 먹으면 기운이 남: 배고팠던 만큼 체력 회복 (식사 최대 +10, 간식 최대 +5). 배부를 때 또 먹이면 회복 없음
+    const eat = cond.feed ? Math.min(10, Math.floor(c.hunger / 5)) : cond.snack ? Math.min(5, Math.floor(Math.min(c.hunger, 30) / 6)) : 0;
+    if (eat > 0 && Number.isFinite(g.stamina)) g.stamina = Math.min(g.maxStamina || 100, g.stamina + eat);
     if (cond.feed) c.hunger = 0;
     if (cond.snack) c.hunger = Math.max(0, c.hunger - 30);
     if (cond.tidy) c.dirt = Math.max(0, c.dirt - 20);
     if (cond.clothes) { c.outfit = 'a clean change of clothes the player just brought (describe it)'; c.outfit_ko = '플레이어가 가져온 깨끗한 옷'; }
+    return eat;
 }
 function condSide(g) {
     const c = condOf(g), confine = g.board.mode === 'confine';
@@ -1139,7 +1146,7 @@ function kindShift(g, cmd, deltas, refused) {
     if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
     if (affTier(g) > 0 && (cmd.item || val(g, 'affection') < HEART_WALL)) { k *= 1.2; notes.push('마음에 기댐'); } // 벽 위로는 아이템만
     // 마음의 벽: 감금 모드에서 호감 70부터는 평범한 행동으로 잘 안 오름 (선물·아이템은 예외)
-    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.1; notes.push('마음의 벽'); }
+    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.05; notes.push('마음의 벽'); }
     // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
     if (g.board.mode === 'confine' && calmOf(g) < 30 && calmOf(g) > 0) { k *= 1.25; notes.push('무너져서 다정함에 기댐'); }
     if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); notes.push('반발 각인'); } // 원망이 새겨져 다정함이 덜 와닿음
@@ -2535,7 +2542,8 @@ async function runCommand(g, ch, cmd) {
     const drift = actionDrift(g, cmd, refused && !cmd.force);
     const r2 = applyDeltas(g, drift.deltas);
     const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
-    applyCond(g, cmd.cond, refused && !cmd.force);
+    const ate = applyCond(g, cmd.cond, refused && !cmd.force);
+    if (ate > 0) kindNotes.push(`먹고 기운 차림 (체력 +${ate})`);
     const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + ([...kindNotes, ...drift.notes].length ? ` · ${[...kindNotes, ...drift.notes].join(', ')}` : '') });
     const newDay = advanceTime(g, refused ? Math.ceil(cost / 3) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
