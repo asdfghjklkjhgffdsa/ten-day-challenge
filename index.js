@@ -1130,6 +1130,16 @@ function kindShift(g, cmd, deltas, refused) {
             else if (a >= 0 || affTier(g) < 0) deltas.escape = Math.round(deltas.escape * 0.5);
         }
     }
+    // 스킨십은 사이에 따라 호감이 크게 갈림: 호감 30 미만에서 성공하면 오르는 호감 ×0.5, 거절당하면 깎이는 호감 ×1.5
+    // 호감 50 이상(마음의 벽 아래)에서는 오르는 호감 ×1~1.5 (50 → ×1, 60 → ×1.5)
+    if (g.board.mode === 'confine' && catOf(cmd) === 'touch' && deltas.affection) {
+        const a = val(g, 'affection');
+        if (refused && deltas.affection < 0 && a < 30) { deltas.affection = Math.round(deltas.affection * 1.5); notes.push('싫은 손길이라 더 정떨어짐'); }
+        else if (!refused && deltas.affection > 0) {
+            const tk = a < 30 ? 0.5 : a >= 50 && a < HEART_WALL ? 1 + clamp((a - 50) / (HEART_WALL - 50), 0, 1) * 0.5 : 1; // 벽 위로는 아이템 몫
+            if (tk !== 1) { deltas.affection = deltas.affection * tk; if (tk < 1) notes.push('마음이 안 따라와서 덜 와닿음'); }
+        }
+    }
     if (!isKind(cmd) || refused) return notes;
     let k = WARMTHS[g.board.warmth]?.mult ?? 1;
     // 묶인 채로 받는 스킨십은 거절은 못 해도 마음까지 열리진 않음
@@ -1154,7 +1164,7 @@ function kindShift(g, cmd, deltas, refused) {
     if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
     if (affTier(g) > 0 && (cmd.item || val(g, 'affection') < HEART_WALL)) { k *= 1.2; notes.push('마음에 기댐'); } // 벽 위로는 아이템만
     // 마음의 벽: 감금 모드에서 호감 70부터는 평범한 행동으로 잘 안 오름 (선물·아이템은 예외)
-    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.05; notes.push('마음의 벽'); }
+    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.03; notes.push('마음의 벽'); }
     // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
     if (g.board.mode === 'confine' && calmOf(g) < 30 && calmOf(g) > 0) { k *= 1.25; notes.push('무너져서 다정함에 기댐'); }
     if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); notes.push('반발 각인'); } // 원망이 새겨져 다정함이 덜 와닿음
