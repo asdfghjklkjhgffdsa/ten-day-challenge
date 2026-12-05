@@ -57,8 +57,9 @@ const MARKS = {
     submit: { ko: '굴복', at: [8, 12, 15] },
     hate: { ko: '반발', at: [10, 18, 26] },
 };
+const HATE_FORGIVE = 3; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
 function markOf(g, id) { return g.board.mode === 'confine' ? (g.marks?.[id] || 0) : 0; }
-function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}`).join(' · '); }
+function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}${id === 'hate' && g.forgive ? ` (풀리는 중 ${g.forgive}/${HATE_FORGIVE})` : ''}`).join(' · '); }
 function dayStartSnap(g) { if (!g.dayStart) g.dayStart = { ...g.values }; return g.dayStart; }
 // 평정심 (감금 모드 상태값 0~100, 높을수록 잘 버팀): 겁주고 괴롭히면 깎이고, 잘 먹고 잘 잔 밤·달래기로 회복
 const CALM_START = { defiant: 80, stoic: 85, normal: 65, timid: 45 };
@@ -1250,6 +1251,19 @@ function nightDrift(g) {
         };
         g.marks ||= {};
         const t = g.board.temper;
+        // 반발 각인 풀기: 안 때리고 다정했고 잘 먹고 깨끗했던 날이 쌓이면 한 단계씩 풀림. 사과·선물을 한 날은 더 빨리
+        if (g.marks.hate) {
+            if (today.hate >= 5) g.forgive = 0; // 또 상처받음
+            else if (!(g.violence > 0) && g.kindToday && condOf(g).hunger < 50 && condOf(g).dirt < 45) {
+                const used = Object.keys(g.used || {});
+                const extra = (used.includes('Apologize') ? 1 : 0) + (used.some((n) => n.startsWith('Give a gift')) ? 1 : 0);
+                g.forgive = (g.forgive || 0) + 1 + extra;
+                if (g.forgive >= HATE_FORGIVE) {
+                    g.marks.hate--; g.forgive = 0;
+                    notes.push(g.marks.hate ? `반발 각인이 조금 풀림 (LV${g.marks.hate})` : '반발 각인이 풀림');
+                } else notes.push(`응어리가 풀리는 중 (${g.forgive}/${HATE_FORGIVE})`);
+            }
+        }
         for (const [id, m] of Object.entries(MARKS)) {
             const k = id === 'submit' && t === 'timid' ? 0.8 : 1; // 겁많음은 굴복이 잘 새겨짐 (반항적은 원래 경계가 더 올라 반발이 저절로 잘 새겨짐)
             let lv = 0;
