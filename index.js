@@ -76,7 +76,7 @@ const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 �
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
 const HEART_WALL = 60; // 이 호감부터는 아이템 없이 잘 안 오름
-const GOOD_AFF = 93; // 굿 엔딩에 필요한 호감 (감금 모드)
+const GOOD_AFF = 85; // 굿 엔딩에 필요한 호감 (감금 모드)
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
@@ -1128,7 +1128,7 @@ function temperShift(g, deltas) {
     const m = (id, k) => { if (deltas[id]) deltas[id] = Math.round(deltas[id] * k) || Math.sign(deltas[id]); };
     if (t === 'defiant') {
         m('fear', 0.5); m('resignation', 0.3);
-        if (deltas.escape) deltas.escape = 0; // 겁먹고 포기하진 않음 (대신 여러 번 맞으면 탈출 의지↑ · 밤에 분해서 +2)
+        if (deltas.escape) deltas.escape = Math.round(deltas.escape * 0.4); // 겁먹어도 잘 포기하진 않음 (대신 여러 번 맞으면 탈출 의지↑ · 밤에 분해서 +2)
         deltas.wariness = (deltas.wariness || 0) + 2;
     } else if (t === 'timid') { m('fear', 1.3); m('escape', 1.2); m('resignation', 1.3); }
     else if (t === 'stoic') { m('fear', 0.6); m('escape', 0.5); m('resignation', 0.7); }
