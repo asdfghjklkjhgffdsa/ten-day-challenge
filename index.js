@@ -2199,7 +2199,9 @@ function escapeChance(g, resting = false) {
 function escapeSuccess(g) {
     const e = g.board.escape;
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
-    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1);
+    const c = g.cond || {};
+    const tied = c.full ? 0.25 : c.bound ? 0.6 : 1; // 묶여 있으면 나가도 멀리 못 감
+    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1);
 }
 
 function riskLabel(c) { return c <= 0 ? '없음' : c < 0.15 ? '낮음' : c < 0.35 ? '보통' : '높음'; }
