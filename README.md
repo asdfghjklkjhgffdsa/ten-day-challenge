@@ -10,6 +10,5 @@
 5. 확장 메뉴의 **10일 챌린지**를 누르거나, 채팅창에 `/challenge`를 입력하면 열립니다.
 
 - 요구 사항: SillyTavern 1.18 이상
-- 연결 프로필을 쓰려면 Connection Manager 확장이 켜져 있어야 합니다.
 
 라이선스: [MIT](LICENSE)
