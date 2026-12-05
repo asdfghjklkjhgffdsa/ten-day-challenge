@@ -109,7 +109,35 @@ const CMD_VER = 15; // 기본 명령 목록 판 번호 (올리면 예전 판에 
 // 코드는 원문 대신 SHA-256으로만 둠
 const ADMIN_HASH = 'c775e7b757ede630cd0aa1113bd102661ab38829ca52a6422ab782862f268646'; // 테스트용 관리자 모드 (숨김: [😎] 칸에 입력)
 const SPICY_HASH = 'd2bb4234a35de024aa39ba2826d980dd9f2b0efb91ff978264ddf699aeaff68d'; // 폭력·스킨십 버튼 열기
-async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+// 휴대폰으로 http://(내부 IP) 접속하면 crypto.subtle이 없어서 직접 계산
+function sha256js(t) {
+    const K = [], H = [];
+    let n = 2;
+    for (let c = 0; c < 64; n++) { let p = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { p = false; break; } if (p) { if (c < 8) H[c] = (Math.pow(n, 1 / 2) % 1) * 2 ** 32 | 0; K[c++] = (Math.pow(n, 1 / 3) % 1) * 2 ** 32 | 0; } }
+    const bytes = [...new TextEncoder().encode(t)], bitLen = bytes.length * 8;
+    bytes.push(0x80); while (bytes.length % 64 !== 56) bytes.push(0);
+    for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? 0 : (bitLen >>> (i * 8)) & 255);
+    const rot = (x, k) => (x >>> k) | (x << (32 - k));
+    for (let o = 0; o < bytes.length; o += 64) {
+        const w = [];
+        for (let i = 0; i < 64; i++) {
+            if (i < 16) w[i] = (bytes[o + i * 4] << 24) | (bytes[o + i * 4 + 1] << 16) | (bytes[o + i * 4 + 2] << 8) | bytes[o + i * 4 + 3];
+            else { const a = w[i - 15], b = w[i - 2]; w[i] = (w[i - 16] + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7] + (rot(b, 17) ^ rot(b, 19) ^ (b >>> 10))) | 0; }
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let i = 0; i < 64; i++) {
+            const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+            const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+            h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+    }
+    return H.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+async function sha256(t) {
+    try { if (crypto?.subtle) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); } } catch { /* 아래로 */ }
+    return sha256js(t);
+}
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
 // kind: gift(캐릭터에게 주는 소모품) · potion(캐릭터 체력 회복) · perk(한 번 사면 영구)
@@ -1813,13 +1841,15 @@ function keyBox() {
     const tail = m.spicyKey
         ? `<label class="tdc-check" title="폭력·스킨십 버튼 켜기/끄기"><input type="checkbox" data-a="spicy-toggle" ${m.spicy ? 'checked' : ''} ${busy ? 'disabled' : ''}></label>`
         : `<button class="tdc-btn" data-a="key" ${busy ? 'disabled' : ''}>확인</button>`;
-    return `<div class="tdc-row tdc-key"><span>😎</span><input id="tdc-admin-code" type="password" placeholder="소문자띄어쓰기없음" value="${esc(drafts.admin)}" ${busy ? 'disabled' : ''}>${tail}</div>`;
+    const off = m.spicyKey && !drafts.keyOpen; // 열린 뒤엔 회색으로 잠금 (😎를 누르면 다시 입력 가능)
+    return `<div class="tdc-row tdc-key"><span data-a="key-open">😎</span><input id="tdc-admin-code" type="password" placeholder="소문자띄어쓰기없음" value="${off ? '' : esc(drafts.admin)}" ${busy || off ? 'disabled' : ''}>${tail}</div>`;
 }
 async function enterKey() {
     const m = store();
-    const h = await sha256(drafts.admin.trim());
-    if (h === SPICY_HASH) { m.spicy = true; m.spicyKey = true; drafts.admin = ''; save(); toastr.success('열렸어요', '10일 챌린지'); render(); return; }
-    if (h === ADMIN_HASH && !m.admin) { adminOn(); return; }
+    let h = '';
+    try { h = await sha256(drafts.admin.trim()); } catch (err) { console.warn('[10일 챌린지] 코드 확인 실패', err); }
+    if (h === SPICY_HASH) { m.spicy = true; m.spicyKey = true; drafts.admin = ''; drafts.keyOpen = false; save(); toastr.success('열렸어요', '10일 챌린지'); render(); return; }
+    if (h === ADMIN_HASH && !m.admin) { drafts.keyOpen = false; adminOn(); return; }
     toastr.error('코드가 틀렸어요', '10일 챌린지');
 }
 function adminOn() {
@@ -2324,6 +2354,7 @@ async function onClick(e) {
         case 'cmdjson-apply': applyCmdJson(ch, g); break;
         case 'fav': toggleFav(btn.dataset.kind === 'persona' ? 'persona' : 'char', btn.dataset.k); render(); break;
         case 'key': await enterKey(); break;
+        case 'key-open': if (store().spicyKey) { drafts.keyOpen = !drafts.keyOpen; render(); } break;
         case 'spicy-toggle': { const m = store(); if (m.spicyKey) { m.spicy = !m.spicy; save(); render(); } break; }
         case 'adult': { const m = store(); m.adult ||= {}; if (m.adult[ch.avatar]) delete m.adult[ch.avatar]; else { m.adult[ch.avatar] = true; m.options.mode = 'confine'; } drafts.cmdJson = null; save(); render(); break; }
         case 'admin-off': adminOff(); break;

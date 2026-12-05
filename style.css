@@ -222,3 +222,11 @@
 #tdc-root .tdc-cond b { font-weight: normal; overflow-wrap: anywhere; }
 #tdc-root .tdc-cond b.warn { color: #e05555; }
 #tdc-root .tdc-sta .tdc-rest { flex: none; margin-left: 4px; white-space: nowrap; }
+
+/* 😎 코드 칸: 모바일에서도 한 줄 */
+#tdc-root .tdc-key { flex-wrap: nowrap; }
+#tdc-root .tdc-key > span { flex: none; cursor: default; user-select: none; }
+#tdc-root .tdc-key input[type=password] { flex: 1; min-width: 0; width: auto; }
+#tdc-root .tdc-key input[type=password]:disabled { opacity: .5; background: rgba(128, 128, 128, .25); }
+#tdc-root .tdc-key .tdc-btn, #tdc-root .tdc-key .tdc-check { flex: none; white-space: nowrap; }
+#tdc-root .tdc-key input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
