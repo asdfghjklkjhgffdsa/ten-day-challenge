@@ -938,8 +938,9 @@ function narrTokens() {
     return clamp(base + (presetSource() ? 4000 : 0), 1500, 16000);
 }
 
-function lengthRule() {
+function lengthRule(ending = false) {
     const o = store().options, l = o.narrLen;
+    if (ending) return l === 'custom' ? `between ${o.lenMax} and ${Math.round(o.lenMax * 1.8)} words` : l === 'long' ? '8-12 paragraphs' : '5-8 paragraphs';
     if (l === 'custom') return `between ${o.lenMin} and ${o.lenMax} words`;
     return l === 'short' ? '2-3 short paragraphs' : l === 'long' ? '6-9 paragraphs' : '4-6 paragraphs';
 }
@@ -952,9 +953,9 @@ function lenControl() {
     ${o.narrLen === 'custom' ? `<span class="tdc-len-num">최소 <input id="tdc-len-min" type="number" min="20" max="2000" step="10" value="${o.lenMin}"> ~ 최대 <input id="tdc-len-max" type="number" min="20" max="2000" step="10" value="${o.lenMax}"> 단어</span>` : ''}</div>`;
 }
 
-function narrationSystem(g, ch) {
+function narrationSystem(g, ch, ending = false) {
     const p = personaOf(g);
-    const len = lengthRule();
+    const len = lengthRule(ending);
     const confine = g.board.mode === 'confine'
         ? `- The situation: ${ch.name} is being held in a locked room by ${p.name}. Keep the room, the locked door and the captivity consistent unless the story says otherwise. ${ch.name} reacts to being held the way their personality and current stats dictate.
 `
@@ -1755,7 +1756,7 @@ async function narrate(g, ch, entry, header, extra = '') {
     entry.header = header; entry.extra = extra;
     busy = true; render();
     try {
-        const { text, gist } = takeGist(await ai(narrationSystem(g, ch), narrationPrompt(g, header, extra), narrTokens(), undefined, presetNamesOf(g, ch)));
+        const { text, gist } = takeGist(await ai(narrationSystem(g, ch, !!entry.ending), narrationPrompt(g, header, extra), entry.ending ? clamp(narrTokens() + 3000, 1500, 16000) : narrTokens(), undefined, presetNamesOf(g, ch)));
         entry.text = stripLeadTitle(text); entry.gist = gist;
         entry.error = null;
         entry.ko = ''; entry.koError = null;
@@ -1771,7 +1772,11 @@ async function narrate(g, ch, entry, header, extra = '') {
 function pushLog(g, entry) {
     if (!entry.id) entry.id = uid();
     g.log.push(entry);
-    if (g.log.length > LOG_KEEP) g.log.splice(0, g.log.length - LOG_KEEP);
+    if (g.log.length > LOG_KEEP) {
+        const old = g.log.splice(0, g.log.length - LOG_KEEP);
+        // 지워지는 기록도 엔딩용으로 한 줄씩 남겨 둔다 (글 전문은 버림)
+        g.archive = [...(g.archive || []), ...old.filter((e) => e.kind !== 'day').map((e) => ({ kind: e.kind, day: e.day, slot: e.slot, action: e.action, actionAi: e.actionAi, result: e.result, gist: e.text ? gistOf(e) : '' }))].slice(-400);
+    }
 }
 
 async function afterAction(g, ch, newDay) {
@@ -2027,8 +2032,8 @@ function grantReward(g, entry, grade) {
 
 // 지금까지 한 일 전체 (엔딩용)
 function storyDigest(g) {
-    return g.log.filter((e) => (e.kind === 'act' || e.kind === 'event' || e.kind === 'rest') && !e.ending)
-        .map((e) => `- ${timeLabel(g, e.day, e.slot)}: ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}${e.gist ? ` — ${e.gist}` : ''}`).join('\n');
+    return [...(g.archive || []), ...g.log].filter((e) => (e.kind === 'act' || e.kind === 'event' || e.kind === 'rest') && !e.ending)
+        .map((e) => `- ${timeLabel(g, e.day, e.slot)}: ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}${e.gist || e.text ? ` — ${e.gist || gistOf(e)}` : ''}`).join('\n');
 }
 
 // 엔딩: AI가 지금까지의 진행 전체를 보고 장면을 쓰고, 굿/노말/배드 중 하나를 고른다
