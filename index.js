@@ -32,7 +32,7 @@ const ctx = () => SillyTavern.getContext();
 // ───────────────────────── 엔딩 보상 · 상점 ─────────────────────────
 const ENDING_POINTS = { good: 10, normal: 5, bad: 1 };
 const ENDING_KO = { good: '굿 엔딩', normal: '노말 엔딩', bad: '배드 엔딩' };
-const WON_PER_POINT = 100;
+const WON_PER_POINT = 400; // 굿 4000 · 노말 2000 · 배드 400원 (노말 7~8판이면 영구템 다 모임)
 // 명령 종류: 상호작용 / 통제 / 스킨십 (버튼 칸에서 묶어서 보여줌)
 const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
@@ -63,21 +63,21 @@ const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
 // kind: gift(캐릭터에게 주는 소모품) · potion(캐릭터 체력 회복) · perk(한 번 사면 영구)
 const SHOP = [
-    { id: 'flowers', kind: 'gift', price: 1000, name: 'Bouquet of flowers', name_ko: '꽃다발', desc_ko: '호감↑ 경계↓', effects: { affection: 5, wariness: -2, stress: -2 } },
-    { id: 'dessert', kind: 'gift', price: 800, name: 'Fancy dessert', name_ko: '고급 디저트', desc_ko: '호감↑ 공포↓', effects: { affection: 4, fear: -2, comfort: 2 } },
-    { id: 'plush', kind: 'gift', price: 1200, name: 'Stuffed animal', name_ko: '인형', desc_ko: '공포↓ 호감↑', effects: { affection: 3, fear: -4, stress: -3 } },
-    { id: 'book', kind: 'gift', price: 1500, name: 'A book to pass the time', name_ko: '책', desc_ko: '체념↑ 호감↑', effects: { affection: 3, resignation: 3, comfort: 3 } },
-    { id: 'clothes', kind: 'gift', price: 2500, name: 'New clothes', name_ko: '새 옷', desc_ko: '호감↑', effects: { affection: 6, comfort: 3 } },
-    { id: 'accessory', kind: 'gift', price: 3000, name: 'Accessory', name_ko: '액세서리', desc_ko: '호감↑↑', effects: { affection: 8, trust: 2 } },
-    { id: 'feast', kind: 'gift', price: 1500, name: 'A special home-cooked meal', name_ko: '특식', desc_ko: '배고픔 0 · 호감↑ 공포↓ 경계↓', effects: { affection: 5, fear: -3, wariness: -3, comfort: 3 }, cond: { feed: true } },
-    { id: 'bath', kind: 'gift', price: 1500, name: 'A nice bath set', name_ko: '목욕용품 세트', desc_ko: '깨끗하게 씻김 · 호감↑ 경계↓', effects: { affection: 4, wariness: -4, stress: -3 }, cond: { clean: 'full' } },
-    { id: 'kappa', kind: 'potion', price: 1000, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '캐릭터 체력 +50' },
-    { id: 'observe', kind: 'perk', price: 10000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
-    { id: 'heavylock', kind: 'perk', price: 5000, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
-    { id: 'bed', kind: 'perk', price: 6000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
+    { id: 'flowers', kind: 'gift', price: 400, name: 'Bouquet of flowers', name_ko: '꽃다발', desc_ko: '호감↑ 경계↓', effects: { affection: 5, wariness: -2, stress: -2 } },
+    { id: 'dessert', kind: 'gift', price: 300, name: 'Fancy dessert', name_ko: '고급 디저트', desc_ko: '호감↑ 공포↓', effects: { affection: 4, fear: -2, comfort: 2 } },
+    { id: 'plush', kind: 'gift', price: 500, name: 'Stuffed animal', name_ko: '인형', desc_ko: '공포↓ 호감↑', effects: { affection: 3, fear: -4, stress: -3 } },
+    { id: 'book', kind: 'gift', price: 500, name: 'A book to pass the time', name_ko: '책', desc_ko: '체념↑ 호감↑', effects: { affection: 3, resignation: 3, comfort: 3 } },
+    { id: 'clothes', kind: 'gift', price: 800, name: 'New clothes', name_ko: '새 옷', desc_ko: '호감↑', effects: { affection: 6, comfort: 3 } },
+    { id: 'accessory', kind: 'gift', price: 1000, name: 'Accessory', name_ko: '액세서리', desc_ko: '호감↑↑', effects: { affection: 8, trust: 2 } },
+    { id: 'feast', kind: 'gift', price: 700, name: 'A special home-cooked meal', name_ko: '특식', desc_ko: '배고픔 0 · 호감↑ 공포↓ 경계↓', effects: { affection: 5, fear: -3, wariness: -3, comfort: 3 }, cond: { feed: true } },
+    { id: 'bath', kind: 'gift', price: 700, name: 'A nice bath set', name_ko: '목욕용품 세트', desc_ko: '깨끗하게 씻김 · 호감↑ 경계↓', effects: { affection: 4, wariness: -4, stress: -3 }, cond: { clean: 'full' } },
+    { id: 'kappa', kind: 'potion', price: 500, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '캐릭터 체력 +50' },
+    { id: 'observe', kind: 'perk', price: 4000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
+    { id: 'heavylock', kind: 'perk', price: 2500, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
+    { id: 'bed', kind: 'perk', price: 3000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
     { id: 'rope', kind: 'tool', price: 500, name: 'Rope', name_ko: '밧줄', desc_ko: '감금 모드: 손 묶어두기 · 완전 결박하기를 쓸 수 있어요' },
     { id: 'gag', kind: 'tool', price: 300, name: 'Gag', name_ko: '재갈', desc_ko: '감금 모드: 재갈 물리기를 쓸 수 있어요' },
-    { id: 'cctv', kind: 'perk', price: 12000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
+    { id: 'cctv', kind: 'perk', price: 5000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
 ];
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
 // 영구 물품(perk)은 효과가 코드에 묶여 있어서 아는 것(단서 보기·자물쇠·카메라)만 쓸 수 있음
