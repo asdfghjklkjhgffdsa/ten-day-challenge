@@ -231,7 +231,7 @@ function store() {
     if (typeof o.transProfile !== 'string') o.transProfile = '';
     if (typeof o.autoTrans !== 'boolean') o.autoTrans = false;
     if (typeof o.transPrompt !== 'string' || !o.transPrompt.trim() || o.transPrompt.trim() === OLD_TRANS_PROMPT) o.transPrompt = DEFAULT_TRANS_PROMPT;
-    if (o.mode !== 'free') o.mode = 'confine';
+    if (o.mode !== 'free' && o.mode !== 'confine') o.mode = 'free'; // 처음엔 자유 육성(30일)이 기본
     // 소지금·소지품: 페르소나 공통
     if (!Number.isFinite(m.money)) m.money = START_MONEY; // 처음 쓰는 사람은 1000원으로 시작
     if (!Number.isFinite(m.points)) m.points = 0;
@@ -1738,8 +1738,7 @@ function defaultCmdsFor(ch, mode) {
 }
 
 function cmdEditor(ch, g) {
-    const o = store().options;
-    const mode = o.mode;
+    const mode = modeFor(ch);
     const custom = customCmds(mode);
     const list = custom || defaultCmdsFor(ch, mode);
     const text = drafts.cmdJson ?? `[\n${list.map((c) => '  ' + JSON.stringify(c)).join(',\n')}\n]`;
@@ -1767,18 +1766,19 @@ function parseCmdJson(ch, mode) {
 function saveCmdJson() {
     const ch = currentChar(); const o = store().options;
     try {
-        const { arr, kept } = parseCmdJson(ch, o.mode);
+        const { arr, kept } = parseCmdJson(ch, modeFor(ch));
         if (!o.customCmds || typeof o.customCmds !== 'object') o.customCmds = {};
-        o.customCmds[o.mode] = arr;
+        o.customCmds[modeFor(ch)] = arr;
         drafts.cmdJson = null; save(); render();
         toastr.success(`명령 버튼 ${kept}개를 저장했어요${kept < arr.length ? ` (${arr.length - kept}개는 형식이 맞지 않아 빠져요)` : ''}. 새로 시작하는 판부터 적용돼요.`, '10일 챌린지');
     } catch (err) { toastr.error(err.message, '10일 챌린지'); }
 }
 
 function resetCmdJson() {
+    const ch = currentChar();
     const o = store().options;
     if (!confirm('명령 버튼을 기본 목록으로 되돌릴까요?')) return;
-    if (o.customCmds) delete o.customCmds[o.mode];
+    if (o.customCmds) delete o.customCmds[modeFor(ch)];
     drafts.cmdJson = null; save(); render();
 }
 
@@ -1896,7 +1896,7 @@ function render() {
     } else if (state === 'error') {
         inner = `${headSimple(ch)}<div class="tdc-setup"><p class="tdc-err">진행 파일을 불러오지 못했어요. 실리 서버 연결을 확인해 주세요.</p><div class="tdc-row"><button class="tdc-btn tdc-primary" data-a="retry">다시 시도</button></div></div>`;
     } else {
-        inner = !store().adult?.[ch.avatar] ? renderAdultGate(ch) : state && !picking ? renderGame(state, ch) : renderSetup(ch, state);
+        inner = state && !picking && (state.board.mode !== 'confine' || isAdult(ch)) ? renderGame(state, ch) : renderSetup(ch, state);
     }
     const logEl0 = root.querySelector('.tdc-log');
     const stick = !logEl0 || logEl0.scrollHeight - logEl0.scrollTop - logEl0.clientHeight < 40;
@@ -1918,10 +1918,9 @@ function render() {
     if (cmdsEl) cmdsEl.scrollTop = cmdsScroll;
 }
 
-// 캐릭터마다 한 번: 19세 이상 확인을 체크해야 열림
-function renderAdultGate(ch) {
-    return `${headSimple(ch)}<div class="tdc-setup"><label class="tdc-row"><input type="checkbox" data-a="adult"> 이 캐릭터는 19세 이상입니다</label><p class="tdc-dim">체크하면 이 캐릭터로 10일 챌린지가 열려요.</p></div>`;
-}
+// 캐릭터마다: "19세 이상" 체크를 해야 감금 10일 모드가 보임 (안 하면 자유 육성만)
+function isAdult(ch) { return !!store().adult?.[ch?.avatar]; }
+function modeFor(ch) { return isAdult(ch) ? store().options.mode : 'free'; }
 function avatarUrl(ch) { return `/thumbnail?type=avatar&file=${encodeURIComponent(ch.avatar)}`; }
 function headSimple(ch) {
     return `<div class="tdc-head"><img class="tdc-ava" src="${avatarUrl(ch)}" alt=""><div class="tdc-title">10일 챌린지<small>${esc(ch.name)} · 소지금 ${won(store().money)}</small></div><button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="close">✕</button></div>`;
@@ -2031,12 +2030,13 @@ function renderSetup(ch, g) {
     <div class="tdc-row"><button class="tdc-btn tdc-primary" data-a="back" ${busy ? 'disabled' : ''}>이어하기</button><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button></div>
     <p class="tdc-dim">이어하기는 바로 이어서 해요. 처음부터는 확장에 쌓인 이 캐릭터의 내용(장면·수치)을 초기화해요. 새 판은 아래 설정을 고르고 처음부터 시작을 누르면 시작돼요.</p></div>` : ''}
   ${g && g.ended ? `<div class="tdc-group"><b>지난 판: ${g.reward ? ENDING_KO[g.reward.grade] : '끝남'}</b><span class="tdc-dim">엔딩을 봤어요. 이 캐릭터는 처음부터 다시 시작해야 해요.</span></div>` : ''}
+  <label class="tdc-check"><input type="checkbox" data-a="adult" ${isAdult(ch) ? 'checked' : ''} ${busy ? 'disabled' : ''}> 이 캐릭터는 19세 이상입니다</label>
   <label>게임 방식</label>
   <select id="tdc-mode" ${busy ? 'disabled' : ''}>
-    <option value="confine" ${o.mode === 'confine' ? 'selected' : ''}>기본: 감금 10일 — 어떻게든 방에 붙잡아 두기</option>
-    <option value="free" ${o.mode === 'free' ? 'selected' : ''}>자유 육성 — 관계 쌓기 (30일)</option>
+    <option value="free" ${modeFor(ch) === 'free' ? 'selected' : ''}>자유 육성 — 관계 쌓기 (30일)</option>
+    ${isAdult(ch) ? `<option value="confine" ${modeFor(ch) === 'confine' ? 'selected' : ''}>10일 챌린지 — 감금 10일, 어떻게든 방에 붙잡아 두기</option>` : ''}
   </select>
-  ${o.mode === 'confine' ? `<p class="tdc-dim">캐릭터가 잠긴 방에서 깨어나요. 10일 동안 붙잡아 두면 끝까지 가요. ${ESCAPE_FROM_DAY}일째부터는 탈출 의지가 방 보안보다 높으면 틈을 봐서 탈출을 시도해요. 처음 빠져나가면 겨우 붙잡지만, 두 번째로 빠져나가면 배드 엔딩이에요. 방 보안은 매일 떨어져요.</p>` : ''}
+  ${modeFor(ch) === 'confine' ? `<p class="tdc-dim">캐릭터가 잠긴 방에서 깨어나요. 10일 동안 붙잡아 두면 끝까지 가요. ${ESCAPE_FROM_DAY}일째부터는 탈출 의지가 방 보안보다 높으면 틈을 봐서 탈출을 시도해요. 처음 빠져나가면 겨우 붙잡지만, 두 번째로 빠져나가면 배드 엔딩이에요. 방 보안은 매일 떨어져요.</p>` : ''}
   <label>내 페르소나</label>
   ${personaSelect(personaCur)}
   <label>쓸 AI 연결</label>
@@ -2318,7 +2318,7 @@ async function onClick(e) {
         case 'cmdjson-apply': applyCmdJson(ch, g); break;
         case 'fav': toggleFav(btn.dataset.kind === 'persona' ? 'persona' : 'char', btn.dataset.k); render(); break;
         case 'key': await enterKey(); break;
-        case 'adult': { const m = store(); (m.adult ||= {})[ch.avatar] = true; save(); render(); break; }
+        case 'adult': { const m = store(); m.adult ||= {}; if (m.adult[ch.avatar]) delete m.adult[ch.avatar]; else { m.adult[ch.avatar] = true; m.options.mode = 'confine'; } drafts.cmdJson = null; save(); render(); break; }
         case 'admin-off': adminOff(); break;
         case 'basic': await doSetup(ch); break;
         case 'cmd': if (g) await doCommand(g, ch, +btn.dataset.i); break;
@@ -2384,7 +2384,7 @@ async function doSetup(ch) {
             busy = false; picking = false; render();
             return;
         }
-        const mode = o.mode;
+        const mode = modeFor(ch);
         const tpl = defaultTemplate(ch, lang, mode);
         const custom = customCmds(mode);
         if (custom) tpl.commands = custom; // 직접 고친 명령 버튼 목록
