@@ -1800,7 +1800,7 @@ function renderGame(g, ch) {
 <button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="menu">☰</button><button class="tdc-x" data-a="close">✕</button></div>
 <div class="tdc-body">
   <div class="tdc-side">
-    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span></div>
+    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 줄어든 체력의 40~65%가 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
     ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 탈출하면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
@@ -1810,7 +1810,6 @@ function renderGame(g, ch) {
 </div>
 ${o.cmdHide ? '' : `<div class="tdc-cmds">${cmds}<div class="tdc-cat">기타</div>
   ${shopList().filter((it) => it.kind !== 'perk' && owns(it.id)).map((it) => `<button class="tdc-cmd item" data-a="item" data-k="${it.id}" ${busy || g.ended ? 'disabled' : ''} title="${esc(it.desc_ko)}"><span class="tdc-cmd-name">${esc(it.name_ko)} ×${store().inv[it.id]}<small class="tdc-cost ${it.kind === 'gift' ? '' : 'gain'}">${it.kind === 'gift' ? GIFT_COST : `+${it.amount ?? 50}`}</small></span><span class="tdc-cmd-sub">${esc(it.desc_ko)}</span></button>`).join('')}
-  <button class="tdc-cmd rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 줄어든 체력의 일부(%)가 랜덤으로 회복돼요 (캐릭터 분위기가 좋을수록 더)"><span class="tdc-cmd-name">하루 마치기<small class="tdc-cost gain">회복</small></span><span class="tdc-cmd-sub">다음 날 · 줄어든 체력의 40~65% 회복 (분위기에 따라 ±)</span></button>
 </div>`}
 ${g.ended ? `<div class="tdc-free"><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button><button class="tdc-btn" data-a="switch" ${busy ? 'disabled' : ''}>첫 화면으로</button></div>` : ''}
 <div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button><input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : '행동 지시'}" title="${g.ended ? '' : `직접 행동을 써요 (예: 우산을 씌워준다) · 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button>${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 켜 두면 글이 나오자마자 한글로 번역해요">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}</div>

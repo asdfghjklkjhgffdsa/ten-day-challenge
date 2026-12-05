@@ -221,3 +221,4 @@
 #tdc-root .tdc-cond span { opacity: .7; }
 #tdc-root .tdc-cond b { font-weight: normal; overflow-wrap: anywhere; }
 #tdc-root .tdc-cond b.warn { color: #e05555; }
+#tdc-root .tdc-sta .tdc-rest { flex: none; margin-left: 4px; white-space: nowrap; }
