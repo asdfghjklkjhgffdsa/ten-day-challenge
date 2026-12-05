@@ -985,8 +985,15 @@ function timeLabel(g, day, slot) {
 function takeGist(raw) {
     let gist = '', outfit = null;
     const text = String(raw || '')
-        .replace(/<<\s*GIST\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { if (!gist) gist = x.trim(); return ''; })
-        .replace(/<<\s*OUTFIT\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { const [en, k] = x.split('|').map((v) => v.trim()); if (en) outfit = { en: en.slice(0, 160), ko: (k || '').slice(0, 80) }; return ''; })
+        .replace(/<<\s*GIST\s*[:=]?[ \t]*([^\n]*?)[ \t]*(?:>>|$)\n?/gim, (_, x) => { if (!gist) gist = x.trim(); return ''; }) // 닫는 >>를 빼먹어도 그 줄 끝까지
+        .replace(/<<\s*OUTFIT\s*[:=]?[ \t]*([^\n]*?)[ \t]*(?:>>|$)\n?/gim, (_, x) => {
+            const parts = x.split('|').map((v) => v.trim()).filter(Boolean);
+            if (parts.length) {
+                const kr = parts.find((v) => /[가-힣]/.test(v)) || '', en = parts.find((v) => !/[가-힣]/.test(v)) || parts[0];
+                outfit = { en: en.slice(0, 160), ko: kr.slice(0, 80) };
+            }
+            return '';
+        })
         .trim();
     return { text, gist: gist.slice(0, 300), outfit };
 }
@@ -1560,9 +1567,15 @@ function entryBody(g, e) {
 // 예전 감금 판에 새로 생긴 명령 버튼을 붙여 줌 (한 번만)
 function upgradeBoard(g, ch) {
     const b = g.board;
-    if (!g.tailClean) { // 예전 장면에 붙은 상태창 떼기 (한 번만)
-        for (const e of g.log) if (e.text && !e.ending) e.text = stripStatusTail(e.text);
-        g.tailClean = true; persist(g);
+    if ((g.tailClean || 0) < 2) { // 예전 장면에 붙은 상태창·떼지 못한 태그 정리 (한 번만)
+        for (const e of g.log) if (e.text) {
+            const t = takeGist(e.text);
+            e.text = e.ending ? t.text : stripStatusTail(t.text);
+            if (t.gist && !e.gist) e.gist = t.gist;
+            if (t.outfit) setOutfit(g, t.outfit);
+            if (e.ko) e.ko = takeGist(e.ko).text;
+        }
+        g.tailClean = 2; persist(g);
     }
     // 예전 판: 명령 비용 2배로 (한 번만)
     // 체력 2배를 했던 판(costVer 2)은 원래 값으로 되돌림
