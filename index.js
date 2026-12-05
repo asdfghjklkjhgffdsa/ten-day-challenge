@@ -54,7 +54,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 10; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 11; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -784,7 +784,7 @@ function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
         if (!t || !t.name) continue;
         out.talents.push({ name: str(t.name, 24), ...koOpt(t, 'name', 24), desc: str(t.desc, 160), ...koOpt(t, 'desc', 160), mult: fixMap(t.mult || t.effects, 0.2, 3) });
     }
-    for (const c of (Array.isArray(b.commands) ? b.commands : []).slice(0, 30)) {
+    for (const c of (Array.isArray(b.commands) ? b.commands : []).slice(0, 60)) {
         if (!c || !c.name) continue;
         const effects = fixMap(c.effects, -30, 30);
         if (!Object.keys(effects).length) continue;
@@ -1451,7 +1451,7 @@ function cmdEditor(ch, g) {
     const stats = defaultTemplate(ch, 'ko', mode).stats.map((s) => `${s.id}(${s.name_ko || s.name})`).join(', ');
     const canApply = g && !g.ended && (g.board.mode === 'confine' ? 'confine' : 'free') === mode;
     return `<details class="tdc-group tdc-cmdedit" ${drafts.cmdJson !== null ? 'open' : ''}><summary>명령 버튼 고치기 (JSON) — ${mode === 'confine' ? '감금' : '자유'} 모드${custom ? ' · 직접 고친 목록 사용 중' : ''}</summary>
-  <p class="tdc-dim">한 줄이 버튼 하나예요. 줄을 지우면 버튼이 빠지고, 복사해서 고치면 새 버튼이 생겨요 (최대 30개).<br>${esc(CMD_FIELDS_HELP)}<br>쓸 수 있는 수치: ${esc(stats)}</p>
+  <p class="tdc-dim">한 줄이 버튼 하나예요. 줄을 지우면 버튼이 빠지고, 복사해서 고치면 새 버튼이 생겨요 (최대 60개).<br>${esc(CMD_FIELDS_HELP)}<br>쓸 수 있는 수치: ${esc(stats)}</p>
   <textarea id="tdc-cmdjson" rows="10" spellcheck="false" ${busy ? 'disabled' : ''}>${esc(text)}</textarea>
   <div class="tdc-row"><button class="tdc-btn" data-a="cmdjson-save" ${busy ? 'disabled' : ''}>저장 (새 판부터)</button><button class="tdc-btn" data-a="cmdjson-reset" ${busy ? 'disabled' : ''}>기본값으로</button>${canApply ? `<button class="tdc-btn" data-a="cmdjson-apply" ${busy ? 'disabled' : ''}>진행 중인 판에도 적용</button>` : ''}</div>
 </details>`;
