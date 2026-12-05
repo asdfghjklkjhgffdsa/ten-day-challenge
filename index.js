@@ -78,6 +78,7 @@ function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15,
 const HEART_WALL = 60; // 이 호감부터는 아이템 없이 잘 안 오름
 const GOOD_AFF = 85; // 굿 엔딩에 필요한 호감 (감금 모드)
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
+const AFF_UP = 1.15; // 호감 오르는 폭 보너스 (미니게임 난이도)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
 const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
@@ -1364,7 +1365,7 @@ function expectRange(g, cmd, odds = commandOdds(g, cmd)) {
         const react = id === g.board.escape?.guard ? 1 : odds.mult;
         const one = (r) => {
             let d = base * (mult[id] ?? 1) * react * r;
-            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
+            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : id === 'affection' && d > 0 ? AFF_UP : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
             else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             return Math.round(d) || Math.sign(base);
@@ -1399,7 +1400,7 @@ function rollCommand(g, cmd) {
             const react = id === g.board.escape?.guard ? 1 : odds.mult;
             let d = base * (mult[id] ?? 1) * react * rand(0.7, 1.3) * (crit ? 1.6 : 1);
             // 높을수록 잘 안 오름 (체감)
-            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
+            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : id === 'affection' && d > 0 ? AFF_UP : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
             else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             deltas[id] = Math.round(d) || Math.sign(base);
