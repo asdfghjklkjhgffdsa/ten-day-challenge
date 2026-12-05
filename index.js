@@ -84,6 +84,7 @@ const GOOD_AFF = 90; // 굿 엔딩에 필요한 호감 (감금 모드)
 const GOOD_FAM = 20; // 굿 엔딩에 필요한 스킨십 익숙함
 // 한 번 누를 때마다 AI를 부르므로, 클릭 수를 줄이려고 한 번의 무게를 2배로: 수치 변화·체력·배고픔·평정심·익숙함이 행동마다 2배
 const STEP = 2;
+const FEAR_EASE = 0.6; // 명령으로 공포·경계가 내려가는 폭
 const PACE = 0.5 * STEP; // 명령 효과 전체 배율 (10일 밸런스)
 const AFF_UP = 1.15; // 호감 오르는 폭 보너스 (미니게임 난이도)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
@@ -1113,6 +1114,9 @@ function kindShift(g, cmd, deltas, refused) {
         if (painOf(g) >= 45) up('resignation', 1.2); // 아픈 몸은 쉽게 꺾임
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
+        // 공포·경계는 한 번에 쉽게 안 풀림: 내려가는 폭 ×0.6, 공포는 경계가 높을수록 덜 풀림 (경계 100 → 추가 ×0.5)
+        if (deltas.fear < 0) deltas.fear = Math.round(deltas.fear * FEAR_EASE * (1 - val(g, 'wariness') / 200)) || -1;
+        if (deltas.wariness < 0) deltas.wariness = Math.round(deltas.wariness * FEAR_EASE) || -1;
         const at = affTier(g);
         if (at < 0) { // 공포에 기댐: 겁과 체념은 더 깊이, 경계·반감은 덜
             up('fear', 1.2); up('resignation', 1.2);
