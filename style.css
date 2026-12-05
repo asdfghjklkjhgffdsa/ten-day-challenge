@@ -94,7 +94,7 @@
     padding: 4px 9px; border-radius: 4px; cursor: pointer; color: inherit; line-height: 1.3;
     border: 1px solid var(--SmartThemeBorderColor, #555); background: rgba(255, 255, 255, .05);
 }
-#tdc-root .tdc-cmd.locked { opacity: .7; border-style: dashed; }
+#tdc-root .tdc-cmd.locked .tdc-cmd-label { color: #e05555; }
 
 #tdc-root .tdc-cmd-name { font-weight: 600; font-size: .87em; white-space: nowrap; }
 #tdc-root .tdc-cmd-name small { font-weight: 400; font-size: .77em; opacity: .55; margin-left: 3px; }

@@ -1842,7 +1842,7 @@ function renderGame(g, ch) {
         const tip = [ko(c, 'desc'), eff, cost ? `체력 ${cost}${cost > c.cost ? ` (기본 ${c.cost} + 관계 ${cost - c.cost})` : ''}` : '', oddsTxt, locked.length ? `필요: ${lockTxt}` : ''].filter(Boolean).join('\n');
         const rc = '';
         return { cat: catOf(c), html: `<button class="tdc-cmd ${locked.length ? 'locked' : ''} ${rc}" data-a="cmd" data-i="${i}" ${busy || noSta || g.ended ? 'disabled' : ''} title="${esc(tip)}">
-  <span class="tdc-cmd-name">${locked.length ? '🔒' : ''}${esc(ko(c, 'name'))}<small class="tdc-cost">${cost}</small></span>
+  <span class="tdc-cmd-name"><span class="tdc-cmd-label">${esc(ko(c, 'name'))}</span><small class="tdc-cost">${cost}</small></span>
   ${eye ? `<span class="tdc-cmd-eye">${odds.refuse >= 0.005 ? `거절 ${pctTxt(odds.refuse)} · ` : ''}${esc(eff)}</span>` : ''}
   <span class="tdc-cmd-sub">${esc(eff)}<br>${esc(oddsTxt)}${locked.length ? `<br>필요: ${esc(lockTxt)}` : ''}</span></button>` };
     });
