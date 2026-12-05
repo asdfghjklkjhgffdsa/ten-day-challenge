@@ -44,7 +44,7 @@ const CMD_CAT = {
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
-const PACE = 0.65; // 명령 효과 전체 배율 (10일 밸런스)
+const PACE = 0.55; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
 const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
@@ -1194,15 +1194,18 @@ function advanceTime(g, staminaCost) {
     return false;
 }
 
-// 밤사이 체력 회복: 줄어든 체력의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
+// 밤사이 체력 회복: 기본 30 + 남은 빈 칸의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
+const NIGHT_BASE = 30;
 function nightRecovery(g) {
     const guard = g.board.escape?.guard;
     const st = g.board.stats.filter((x) => x.id !== guard);
     const avg = (arr) => (arr.length ? arr.reduce((a, x) => a + normVal(g, x.id), 0) / arr.length : 50);
     const mood = avg(st.filter((x) => !x.negative)) - avg(st.filter((x) => x.negative));
-    // 회복 비율(%): 40~65 랜덤 + 분위기 ±20, 20~80%. 줄어든 체력(최대 - 지금)의 그만큼을 채운다
+    // 기본 30을 먼저 채우고, 그래도 빈 칸의 40~65%(+ 분위기 ±20, 20~80%)를 더 채운다
     const pct = clamp(Math.round(rand(40, 65) + mood / 5), 20, 80);
-    return { pct, amount: Math.round(((g.maxStamina - g.stamina) * pct) / 100) };
+    const base = Math.min(NIGHT_BASE, g.maxStamina - g.stamina);
+    const rest = g.maxStamina - g.stamina - base;
+    return { pct, base, amount: base + Math.round((rest * pct) / 100) };
 }
 
 function timeLabel(g, day, slot) {
@@ -1886,7 +1889,7 @@ function renderGame(g, ch) {
 <button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="menu">☰</button><button class="tdc-x" data-a="close">✕</button></div>
 <div class="tdc-body">
   <div class="tdc-side">
-    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 줄어든 체력의 40~65%가 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
+    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 30 + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
     ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 탈출하면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
@@ -2158,7 +2161,7 @@ async function afterAction(g, ch, newDay) {
         g.values[guard] = clamp(before - (owns('heavylock') ? Math.ceil(SECURITY_DECAY / 2) : SECURITY_DECAY), 0, 100);
         if (g.values[guard] !== before) decay = `, ${statKoName(g.board, guard)} ${g.values[guard] - before}`;
     }
-    pushLog(g, { kind: 'day', day: g.day, slot: 0, action: `── ${g.day}일째 ──`, changes: `체력 +${g.lastRecovery ?? 0}${g.lastRecoveryPct ? ` (줄어든 만큼의 ${g.lastRecoveryPct}%)` : ''} → ${g.stamina}${decay}${nr.changes.length ? ` · 밤사이: ${describeChanges(g, nr.changes)}` : ''}${night.notes.length ? ` (${night.notes.join(', ')})` : ''}` });
+    pushLog(g, { kind: 'day', day: g.day, slot: 0, action: `── ${g.day}일째 ──`, changes: `체력 +${g.lastRecovery ?? 0}${g.lastRecoveryPct ? ` (기본 ${NIGHT_BASE} + 남은 칸의 ${g.lastRecoveryPct}%)` : ''} → ${g.stamina}${decay}${nr.changes.length ? ` · 밤사이: ${describeChanges(g, nr.changes)}` : ''}${night.notes.length ? ` (${night.notes.join(', ')})` : ''}` });
     addEvents(g, { day: g.day, slot: 0 }, nr.events);
     persist(g); render();
     const sum = summarizeDay(g, ch, prevDay); // AI 줄에 들어가서 차례대로 실행됨
