@@ -878,6 +878,7 @@ function condBlock(g) {
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
+        confine ? `- Used to the player's touch: ${famOf(g)}/100${famOf(g) >= 40 ? ' (their body no longer flinches away from it as before, even if their heart has not caught up)' : ''}` : '',
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
 }
@@ -904,6 +905,7 @@ function condSide(g) {
         c.gag ? ['입', '재갈'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
+        confine ? ['스킨십', `${famLevel(famOf(g))} ${famOf(g)}`] : null,
         g.board.temper || g.board.warmth ? ['성향', [confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
     return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
@@ -1046,6 +1048,14 @@ function actionDrift(g, cmd, refused) {
             if (val(g, 'fear') >= 50) { addD(d, 'affection', 2); addD(d, 'fear', -2); notes.push('겁먹은 뒤의 다정함'); }
             if ((g.violence || 0) > 0) { addD(d, 'wariness', 1); notes.push('때린 날이라 의심'); }
         }
+        if (catOf(cmd) === 'touch' && !refused) {
+            const c = condOf(g), f = famOf(g);
+            // 비싼(진한) 스킨십일수록, 묶여서 피할 수 없을수록 빨리 익숙해짐. 높을수록 덜 오름
+            const gain = Math.max(1, Math.round((cmd.cost / 2.5 + (c.bound ? 1 : 0)) * (1 - f / 130)));
+            c.fam = clamp(f + gain, 0, 100); g.touchedToday = true;
+            if (f < 40 && c.fam >= 40) notes.push('손길에 익숙해짐');
+            if (f >= 50 && val(g, 'affection') < 40) { addD(d, 'resignation', 1); notes.push('마음보다 몸이 먼저 익숙해짐'); }
+        }
         if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
         // 공포가 클수록 행동마다 체념으로 바뀜: 공포 80+ → +1, 95+ → +2 (성향 배율)
         const f = val(g, 'fear'), conv = f >= 95 ? 2 : f >= 80 ? 1 : 0;
@@ -1082,6 +1092,8 @@ function nightDrift(g) {
         if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
         if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
+        if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
+        g.touchedToday = false;
         if (owns('bed')) { addD(d, 'fear', -3); addD(d, 'wariness', -3); addD(d, 'affection', 2); notes.push('푹신한 침대에서 잠'); }
     } else {
         addD(d, 'stress', -5);
@@ -1129,13 +1141,20 @@ function restraintK(g, cmd) {
     return c.full ? 0.2 : c.bound ? 0.5 : 1;
 }
 
+// 스킨십 익숙함 (era의 육체 친밀 같은 것): 0~100. 스킨십이 성공할수록 쌓이고, 호감과 따로 거절을 줄여 줌
+// 익숙함 100 → 스킨십 거절 -60%, 잠금(호감 부족)도 최대 40만큼 메워 줌
+function famOf(g) { return g.board.mode === 'confine' ? clamp(Math.round(condOf(g).fam || 0), 0, 100) : 0; }
+function famK(g, cmd) { return g.board.mode === 'confine' && catOf(cmd) === 'touch' ? 1 - famOf(g) * 0.006 : 1; }
+function famLevel(f) { return f < 15 ? '낯섦' : f < 40 ? '조금 익숙함' : f < 70 ? '익숙함' : '몸이 기억함'; }
+
 function commandOdds(g, cmd) {
     const score = reactScore(g, cmd);
     let shortfall = 0;
     for (const [id, min] of Object.entries(cmd.require || {})) shortfall += Math.max(0, min - (g.values[id] ?? 0));
+    if (shortfall > 0 && famK(g, cmd) < 1) shortfall = Math.max(0, shortfall - famOf(g) * 0.4); // 몸이 익숙하면 호감이 모자라도 받아들임
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     const moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
-    const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
+    const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
     const mult = clamp(1 + score / 100, 0.6, 1.5);
     return { score, refuse, crit, mult };
