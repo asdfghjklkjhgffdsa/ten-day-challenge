@@ -46,7 +46,7 @@ const CMD_CAT = {
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
 function inToolRow(c) { return !!toolOf(c) || TOOL_UNDO.includes(c.name); }
 // 고통 (감금 모드 상태값 0~100): 맞으면 쌓이고 밤마다 가라앉음. 높으면 공포·체념이 더 오름
-const PAIN_OF = { 'Slap them': 25, 'Hit them': 45, 'Tie them up completely': 5 };
+const PAIN_OF = { 'Slap them': 20, 'Hit them': 35, 'Tie them up completely': 5 };
 const PAIN_NIGHT = 15;
 function painOf(g) { return g.board.mode === 'confine' ? clamp(Math.round(condOf(g).pain || 0), 0, 100) : 0; }
 function painLevel(p) { return p < 10 ? '없음' : p < 30 ? '욱신거림' : p < 60 ? '아픔' : '극심함'; }
@@ -96,8 +96,8 @@ function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 // 관계에 따른 추가 체력은 캐릭터가 마음을 써야 하는 행동(상호작용·함께하기·스킨십)에만. 돌보기·통제는 기본값 그대로
 function moodCost(cmd) { return !cmd.force && !cmd.item && ['talk', 'together', 'touch'].includes(catOf(cmd)); }
 // 배고프면 드는 체력↑ — 단, 먹이는 행동에는 안 붙음
-// 감금 모드: 다정한 행동은 체력이 덜(×0.8), 강압적인 행동은 더(×1.2) 듦 — 버티고 저항하느라 기운이 빠짐
-const KIND_COST = 0.8, FORCE_COST = 1.2, REFUSED_COST = 1.2;
+// 감금 모드: 다정한 행동은 체력이 덜(×0.8), 강압적인 행동은 더(×1.3) 듦 — 버티고 저항하느라 기운이 빠짐
+const KIND_COST = 0.8, FORCE_COST = 1.3, REFUSED_COST = 1.2;
 function costOf(g, cmd) {
     const tone = g?.board?.mode === 'confine' && !cmd.item ? (cmd.force ? FORCE_COST : isKind(cmd) ? KIND_COST : 1) : 1;
     const step = g?.board?.mode === 'confine' ? STEP : 1;
