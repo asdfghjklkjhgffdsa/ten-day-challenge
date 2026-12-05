@@ -907,9 +907,29 @@ function timeLabel(g, day, slot) {
 }
 
 // AI에 넘기는 최근 장면: 영어 판은 영어 원문, 행동 이름도 AI용(영어) 이름
-function recentLog(g, n = thrift() ? 2 : 4) {
-    return g.log.filter((e) => e.text).slice(-n).map((e) => `【${timeLabel(g, e.day, e.slot)} · ${e.actionAi || e.action}】\n${e.text.slice(0, thrift() ? 450 : 700)}`).join('\n\n');
+// 장면마다 AI가 붙여 주는 한 줄 요약 (<<GIST: ...>>). 없으면 장면 마지막 두 문장으로 대신
+function takeGist(raw) {
+    let gist = '';
+    const text = String(raw || '').replace(/<<\s*GIST\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { if (!gist) gist = x.trim(); return ''; }).trim();
+    return { text, gist: gist.slice(0, 300) };
 }
+function lastSentences(text, n = 2, max = 260) {
+    const parts = String(text || '').replace(/\s+/g, ' ').trim().match(/[^.!?。…]+[.!?。…]+["”’」』)]*|[^.!?。…]+$/g) || [];
+    const t = parts.slice(-n).join(' ').trim();
+    return t.length > max ? '…' + t.slice(-max) : t;
+}
+function gistOf(e) { return e.gist || lastSentences(e.text, 2, 200); }
+
+// AI에 넘기는 지난 일: 장면 글 전체 대신 행동·결과·한 줄 요약만 (토큰 절약 + 내용 꼬임 방지)
+function recentLog(g, n = thrift() ? 6 : 10) {
+    return g.log.filter((e) => e.text && !e.ending).slice(-n)
+        .map((e) => `- ${timeLabel(g, e.day, e.slot)} · ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}: ${gistOf(e)}`).join('\n');
+}
+function lastSceneTail(g) {
+    const e = g.log.filter((x) => x.text && !x.ending).slice(-1)[0];
+    return e ? lastSentences(e.text, 2, 260) : '';
+}
+const GIST_RULE = 'After the scene, add one line in exactly this format: <<GIST: one English sentence summarizing what happened in this scene>>';
 
 function narrTokens() {
     const o = store().options, l = o.narrLen;
@@ -965,15 +985,19 @@ function narrationPrompt(g, header, extra = '') {
     return `[Story so far]
 ${g.memory || '(nothing yet)'}
 
-[Recent scenes]
+[Recent interactions — action (result): what happened]
 ${recentLog(g) || '(first scene)'}
+
+[How the last scene ended]
+${lastSceneTail(g) || '(first scene)'}
 
 [Current state — after this action]
 ${statusBlock(g)}
 
 ${header}${extra ? `\n${extra}` : ''}
 
-Write the scene for this action in ${outLang(g.lang)}.`;
+Write the scene for this action in ${outLang(g.lang)}. Continue naturally from where the last scene ended; do not repeat earlier scenes.
+${GIST_RULE}`;
 }
 
 // 화면 표시용 변화 줄 (한국어 이름)
@@ -990,11 +1014,11 @@ async function summarizeDay(g, ch, day) {
     if (!entries.length) return;
     const en = g.lang === 'en';
     try {
-        const logText = entries.map((e) => `${e.actionAi || e.action}: ${e.text.slice(0, 600)}`).join('\n');
+        const logText = entries.map((e) => `- ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}: ${gistOf(e)}`).join('\n');
         const text = await ai('You are the record keeper. Summarize game logs briefly. Output only the summary.',
-                `[Previous summary]\n${g.memory || '(none)'}\n\n[Day ${day} log]\n${logText}\n\nOutput the full summary in ${outLang(g.lang)}: the previous summary followed by 1-3 sentences on what happened with ${ch.name} on day ${day}. Keep the whole thing under ${thrift() ? (en ? '400 words' : '700 Korean characters') : (en ? '900 words' : '1200 Korean characters')}, shortening older events. No titles, bracketed headers or "(none)" markers — only summary sentences.`, 600);
+                `[Previous summary]\n${g.memory || '(none)'}\n\n[Day ${day} log]\n${logText}\n\nOutput the full summary in ${outLang(g.lang)}: the previous summary followed by 1-2 sentences on day ${day}, focused on how the relationship with ${ch.name} changed and the key interactions (what was accepted or refused). Keep the whole thing under ${thrift() ? (en ? '120 words' : '500 Korean characters') : (en ? '180 words' : '800 Korean characters')}, merging older days into fewer words. No titles, bracketed headers or "(none)" markers — only summary sentences.`, 600);
         const clean = text.split('\n').filter((l) => !/^\s*\[[^\]]*\]\s*$/.test(l) && !/^\s*\((없음|none)\)\s*$/i.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-        if (clean) { g.memory = clean.slice(0, thrift() ? 1500 : 2500); persist(g); }
+        if (clean) { g.memory = clean.slice(0, thrift() ? 700 : 1000); persist(g); }
     } catch (e) { console.warn('[10일 챌린지] 요약 실패', e); }
 }
 
@@ -1731,7 +1755,8 @@ async function narrate(g, ch, entry, header, extra = '') {
     entry.header = header; entry.extra = extra;
     busy = true; render();
     try {
-        entry.text = stripLeadTitle(await ai(narrationSystem(g, ch), narrationPrompt(g, header, extra), narrTokens(), undefined, presetNamesOf(g, ch)));
+        const { text, gist } = takeGist(await ai(narrationSystem(g, ch), narrationPrompt(g, header, extra), narrTokens(), undefined, presetNamesOf(g, ch)));
+        entry.text = stripLeadTitle(text); entry.gist = gist;
         entry.error = null;
         entry.ko = ''; entry.koError = null;
         if (!entry.text) entry.error = 'AI가 빈 답을 줬어요';
@@ -1914,7 +1939,7 @@ async function doFree() {
 - "Refused": ${ch.name} refuses, resists or reacts badly. If it is something the player does alone or forces on them, it still happens, but it lands badly.
 - "Great success": it lands far better than expected.
 [Time] ${timeLabel(g, entry.day, entry.slot)}`;
-    const tail = `After the scene, on the last line, judge how this action changes the stats, consistent with the result above, and append it in exactly this format (each value -${FREE_DELTA_CAP} to ${FREE_DELTA_CAP}, omit unchanged stats):\n<<STATS {"stat_id": number}>>\nStat ids: ${ids}`;
+    const tail = `After the scene, on the last line, judge how this action changes the stats, consistent with the result above, and append it (after the GIST line) in exactly this format (each value -${FREE_DELTA_CAP} to ${FREE_DELTA_CAP}, omit unchanged stats):\n<<STATS {"stat_id": number}>>\nStat ids: ${ids}`;
     entry.header = header;
     busy = true; render();
     try {
@@ -1940,7 +1965,8 @@ async function doFree() {
             const neg = g.board.stats.find((x) => x.negative && x.id !== guard && x.id !== g.board.escape?.stat);
             if (neg) clean[neg.id] = Math.round(rand(2, 5));
         }
-        entry.text = stripLeadTitle(body);
+        const gt = takeGist(body);
+        entry.text = stripLeadTitle(gt.text); entry.gist = gt.gist;
         if (!entry.text) throw new Error('AI가 빈 답을 줬어요');
         const { changes, events } = applyDeltas(g, clean);
         entry.changes = describeChanges(g, changes) || '변화 없음';
@@ -2002,7 +2028,7 @@ function grantReward(g, entry, grade) {
 // 지금까지 한 일 전체 (엔딩용)
 function storyDigest(g) {
     return g.log.filter((e) => (e.kind === 'act' || e.kind === 'event' || e.kind === 'rest') && !e.ending)
-        .map((e) => `- ${timeLabel(g, e.day, e.slot)}: ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}`).join('\n');
+        .map((e) => `- ${timeLabel(g, e.day, e.slot)}: ${e.actionAi || e.action}${e.result ? ` (${RESULT_EN[e.result]})` : ''}${e.gist ? ` — ${e.gist}` : ''}`).join('\n');
 }
 
 // 엔딩: AI가 지금까지의 진행 전체를 보고 장면을 쓰고, 굿/노말/배드 중 하나를 고른다
