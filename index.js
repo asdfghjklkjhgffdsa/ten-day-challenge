@@ -60,6 +60,15 @@ const MARKS = {
 function markOf(g, id) { return g.board.mode === 'confine' ? (g.marks?.[id] || 0) : 0; }
 function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}`).join(' · '); }
 function dayStartSnap(g) { if (!g.dayStart) g.dayStart = { ...g.values }; return g.dayStart; }
+// 평정심 (감금 모드 상태값 0~100, 높을수록 잘 버팀): 겁주고 괴롭히면 깎이고, 잘 먹고 잘 잔 밤·달래기로 회복
+const CALM_START = { defiant: 80, stoic: 85, normal: 65, timid: 45 };
+function calmOf(g) {
+    if (g.board.mode !== 'confine') return 100;
+    const c = condOf(g);
+    return Number.isFinite(c.calm) ? clamp(Math.round(c.calm), 0, 100) : (CALM_START[g.board.temper] ?? 65);
+}
+function setCalm(g, v) { condOf(g).calm = clamp(Math.round(v), 0, 100); }
+function calmLevel(v) { return v <= 0 ? '탈진' : v < 30 ? '무너짐' : v < 60 ? '흔들림' : v < 80 ? '버팀' : '침착함'; }
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
@@ -940,6 +949,7 @@ function condBlock(g) {
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
+        confine ? `- Composure: ${calmOf(g)}/100 (${calmOf(g) <= 0 ? 'completely drained — numb, barely reacting, too exhausted to resist or even cry' : calmOf(g) < 30 ? 'broken down — shaky, close to tears, clinging to any kindness' : calmOf(g) < 60 ? 'rattled — trying to hold it together but cracks show' : 'holding together — still composed enough to think and push back'})` : '',
         confine && painOf(g) >= 10 ? `- Pain: ${painOf(g)}/100 (${painOf(g) >= 60 ? 'in severe pain from being hit — it shows in how they move, breathe and speak' : painOf(g) >= 30 ? 'hurting from being hit; bruises and soreness' : 'a little sore'})` : '',
         confine && marksText(g) ? `- Lasting marks left by these days: ${Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id]) => `${{ pain: 'pain (their body remembers being hurt and flinches at raised hands)', submit: 'submission (something in them has given in)', hate: 'resentment (a grudge that hardens them against the player)' }[id]} LV${markOf(g, id)}/3`).join('; ')}` : '',
         confine ? `- Used to the player's touch: ${famOf(g)}/100${famOf(g) >= 40 ? ' (their body no longer flinches away from it as before, even if their heart has not caught up)' : ''}` : '',
@@ -970,12 +980,13 @@ function condSide(g) {
         c.gag ? ['입', '재갈'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
+        confine ? ['평정심', `${calmLevel(calmOf(g))} ${calmOf(g)}`] : null,
         confine ? ['고통', `${painLevel(painOf(g))} ${painOf(g)}`] : null,
         confine ? ['스킨십', `${famLevel(famOf(g))} ${famOf(g)}`] : null,
         confine && marksText(g) ? ['각인', marksText(g)] : null,
         g.board.temper || g.board.warmth ? ['성향', [confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
-    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : k === '고통' && (c.pain || 0) >= 30 ? 'warn' : k === '각인' ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
+    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : k === '고통' && (c.pain || 0) >= 30 ? 'warn' : k === '각인' ? 'warn' : k === '평정심' && calmOf(g) < 30 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
 
 function applyDeltas(g, deltas) {
@@ -1062,6 +1073,13 @@ function kindShift(g, cmd, deltas, refused) {
         const mp = markOf(g, 'pain'), ms = markOf(g, 'submit'), mh = markOf(g, 'hate');
         const up = (id, k) => { if (deltas[id] > 0 && k !== 1) deltas[id] = Math.round(deltas[id] * k) || 1; };
         if (isViolent(cmd) && mp) up('fear', 1 + 0.15 * mp); // 아픔을 기억하는 몸
+        const cv = calmOf(g);
+        if (cmd.force && (cmd.effects?.fear ?? 0) > 0 && cv >= 70) { // 아직 버틸 힘이 있음
+            for (const id of ['fear', 'resignation']) if (deltas[id] > 0) deltas[id] = Math.round(deltas[id] * 0.75) || 1;
+            notes.push('평정심으로 버팀');
+        }
+        if (cv < 30) up('resignation', 1.3);
+        if (cv <= 0) { for (const id of ['fear', 'resignation', 'affection']) if (deltas[id]) deltas[id] = Math.round(deltas[id] * 0.5); notes.push('탈진해서 반응이 무뎌짐'); }
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
     }
@@ -1090,6 +1108,7 @@ function kindShift(g, cmd, deltas, refused) {
     // 마음의 벽: 감금 모드에서 호감 70부터는 평범한 행동으로 잘 안 오름 (선물·아이템은 예외)
     if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.25; notes.push('마음의 벽'); }
     // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
+    if (g.board.mode === 'confine' && calmOf(g) < 30 && calmOf(g) > 0) { k *= 1.25; notes.push('무너져서 다정함에 기댐'); }
     if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); notes.push('반발 각인'); } // 원망이 새겨져 다정함이 덜 와닿음
     for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.floor(deltas[id] * k + Math.random());
     if (g.board.mode === 'confine' && deltas.affection > 0) {
@@ -1122,6 +1141,11 @@ function actionDrift(g, cmd, refused) {
     if (!cmd) return { deltas: d, notes };
     if (g.board.mode === 'confine') {
         g.fearMark = Math.max(g.fearMark || 0, val(g, 'fear'));
+        if (!refused || cmd.force) {
+            const fe = cmd.effects?.fear ?? 0;
+            if (cmd.force && fe > 0) setCalm(g, calmOf(g) - Math.round(fe * 0.35) - (painOf(g) >= 45 ? 1 : 0)); // 위협·폭력·방치·결박
+            else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75)); // 달래기·책·담요 등
+        }
         const hurt = PAIN_OF[cmd.name] ?? (cmd.pain || 0);
         if (hurt > 0 && !refused) {
             const c = condOf(g), p = painOf(g);
@@ -1191,6 +1215,17 @@ function nightDrift(g) {
             addD(d, 'affection', -1);
             if (!['defiant', 'stoic'].includes(g.board.temper)) addD(d, 'resignation', 2);
             notes.push('아파서 밤새 웅크림');
+        }
+        {   // 평정심: 푹 잔 밤은 회복, 굶주림·더러움·결박·고통은 깎음
+            let dc = beaten ? 3 : 6;
+            if (fed && clean && !c.bound && !beaten) dc += 6;
+            if (c.hunger >= 75) dc -= 4;
+            if (c.dirt >= 70) dc -= 4;
+            if (c.bound) dc -= 4;
+            if (painOf(g) >= 35) dc -= 4;
+            if (owns('bed')) dc += 3;
+            if (calmOf(g) < 30) { addD(d, 'resignation', 1); notes.push('마음이 무너져 체념'); }
+            setCalm(g, calmOf(g) + dc);
         }
         if (c.pain) c.pain = Math.max(0, c.pain - PAIN_NIGHT);
         if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
