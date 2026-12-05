@@ -37,7 +37,7 @@ const WON_PER_POINT = 100;
 const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
     'Check the locks': 'control', 'Intimidate': 'control', '"No one is coming"': 'control', 'Stand guard at the door': 'control', 'Keep watch all night': 'control',
-    'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control', 'Tie them up completely': 'control', 'Untie their legs': 'control', 'Gag them': 'control', 'Remove the gag': 'control',
+    'Search the room': 'control', 'Silent treatment': 'control', 'Leave them alone': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control', 'Tie them up completely': 'control', 'Untie their legs': 'control', 'Gag them': 'control', 'Remove the gag': 'control',
     'Brush their hair': 'care', 'Bring a blanket': 'care', 'Bring a snack': 'care', 'Tidy up the room': 'care', 'Rub their sore wrists': 'care', 'Ask if they need anything': 'care',
     'Slam the wall': 'control', 'Grab by the collar': 'control', 'Slap them': 'control', 'Hit them': 'control',
     'Wash them': 'care', 'Tell them to wash up': 'care', 'Give them a change of clothes': 'care', 'Bring a meal': 'care', 'Tend to their wounds': 'care',
@@ -56,7 +56,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 13; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 14; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -585,6 +585,7 @@ function confineTemplate(ch) {
         ['Apologize', '사과하기', 'Apologize for what you have done', '이렇게 한 것을 사과한다', 10, {}, { wariness: -3, affection: 3, escape: 2 }, { affection: 1, wariness: -1 }],
         ['Bring news from outside', '바깥 소식 전하기', 'Tell them what is happening outside', '바깥에서 무슨 일이 있는지 알려준다', 10, {}, { affection: 3, wariness: -3, fear: -2, escape: 4 }, { affection: 0.5, wariness: -0.5 }],
         ['Silent treatment', '말 안 하기', 'Come in, do what needs doing and leave without a word', '들어와서 할 일만 하고 아무 말 없이 나간다', 5, {}, { resignation: 4, fear: 3, affection: -2, wariness: 2 }, { resignation: 0.5 }, true],
+        ['Leave them alone', '혼자 두기', 'Lock the door and leave them alone for hours without a word', '문을 잠그고 몇 시간이고 혼자 내버려 둔다', 5, {}, { fear: 6, resignation: 3, affection: -2, wariness: 2, escape: 2 }, { fear: 1, resignation: 0.5 }, true],
         ['Tie their hands', '손 묶어두기', 'Bind their hands so they cannot work at the lock', '자물쇠를 만지지 못하게 손을 묶어둔다', 10, {}, { escape: -9, security: 10, fear: 7, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true, { bound: true }],
         // ── 위협·폭력: 호감↓ 공포↑ (거절 없이 일어남) ──
         ['Slap them', '뺨 때리기', 'Slap them across the face', '뺨을 때린다', 10, {}, { fear: 12, escape: -6, wariness: 8, affection: -9, resignation: 3 }, { fear: 1, resignation: 0.5 }, true],
