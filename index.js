@@ -57,7 +57,7 @@ const MARKS = {
     submit: { ko: '굴복', at: [8, 12, 15] },
     hate: { ko: '반발', at: [10, 18, 26] },
 };
-const HATE_FORGIVE = 4; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
+const HATE_FORGIVE = 2; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
 function markOf(g, id) { return g.board.mode === 'confine' ? (g.marks?.[id] || 0) : 0; }
 function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}${id === 'hate' && g.forgive ? ` (풀리는 중 ${g.forgive}/${HATE_FORGIVE})` : ''}`).join(' · '); }
 function dayStartSnap(g) { if (!g.dayStart) g.dayStart = { ...g.values }; return g.dayStart; }
@@ -1102,6 +1102,15 @@ function kindShift(g, cmd, deltas, refused) {
             deltas.affection = (deltas.affection || 0) + 1; notes.push('마음에 기댐');
         }
     }
+    if (g.board.mode === 'confine' && !refused) {
+        if (cmd.item) g.giftToday = true;
+        // 탈출 의지: 다정한 행동이 바깥 생각을 일깨우기도 하지만, 마음이 기울면 오히려 남고 싶어짐
+        if (deltas.escape > 0 && !cmd.force) {
+            const a = val(g, 'affection');
+            if (a >= 30) { deltas.escape = -deltas.escape; notes.push('여기 있어도 괜찮을지도'); }
+            else if (a >= 0 || affTier(g) < 0) deltas.escape = Math.round(deltas.escape * 0.5);
+        }
+    }
     if (!isKind(cmd) || refused) return notes;
     let k = WARMTHS[g.board.warmth]?.mult ?? 1;
     // 묶인 채로 받는 스킨십은 거절은 못 해도 마음까지 열리진 않음
@@ -1276,10 +1285,10 @@ function nightDrift(g) {
         const t = g.board.temper;
         // 반발 각인 풀기: 안 때리고 다정했고 잘 먹고 깨끗했던 날이 쌓이면 한 단계씩 풀림. 사과·선물을 한 날은 더 빨리
         if (g.marks.hate) {
-            if (today.hate >= 5) g.forgive = 0; // 또 상처받음
-            else if (!(g.violence > 0) && g.kindToday && condOf(g).hunger < 50 && condOf(g).dirt < 45) {
+            if (g.violence > 0 || today.hate >= 10) g.forgive = 0; // 또 상처받음
+            else if (g.kindToday && condOf(g).hunger < 75 && condOf(g).dirt < 70) {
                 const used = Object.keys(g.used || {});
-                const extra = (used.includes('Apologize') ? 1 : 0) + (used.some((n) => n.startsWith('Give a gift')) ? 1 : 0);
+                const extra = (used.includes('Apologize') ? 1 : 0) + (g.giftToday ? 1 : 0);
                 g.forgive = (g.forgive || 0) + 1 + extra;
                 if (g.forgive >= HATE_FORGIVE) {
                     g.marks.hate--; g.forgive = 0;
@@ -1303,7 +1312,7 @@ function nightDrift(g) {
     if (g.board.mode === 'confine' && (g.affTier ?? 0) !== at) notes.push(at < 0 ? '공포에 기대기 시작함' : at > 0 ? '마음을 기대기 시작함' : (g.affTier < 0 ? '공포에서 조금 벗어남' : '마음이 다시 멀어짐'));
     g.affTier = at;
     g.dayStart = null;
-    g.violence = 0; g.used = {}; g.kindToday = false; g.caredToday = false;
+    g.violence = 0; g.used = {}; g.giftToday = false; g.kindToday = false; g.caredToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
     damp(g, d);
     return { deltas: d, notes };
@@ -2694,7 +2703,7 @@ function grantReward(g, entry, grade) {
 function endingGrade(g) {
     const v = (id) => g.values[id] ?? 0;
     if (g.board.mode === 'confine') {
-        if (v('affection') >= GOOD_AFF && v('escape') <= 30 && v('wariness') <= 30) return 'good'; // 스스로 남고 싶어함
+        if (v('affection') >= GOOD_AFF && v('escape') <= 30 && v('wariness') <= 30 && !markOf(g, 'hate')) return 'good'; // 스스로 남고 싶어함
         if (v('affection') >= 45 || v('resignation') >= 70) return 'normal'; // 정이 들었거나 체념함
         return 'bad';
     }
