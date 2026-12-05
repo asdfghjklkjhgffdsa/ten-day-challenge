@@ -50,7 +50,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 // 이 행동이 잘 먹히는 사이(반응 점수 +10 이상)면 그대로, 싫어할수록 더 듦 (점수 -50이면 +5)
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return cmd.cost + extraCost(reactScore(g, cmd)); }
-function freeCost(g) { return FREE_COST; } // 행동 지시는 늘 10 (확장이 알아서 깎음)
+function freeCost(g) { return FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
 const CMD_VER = 6; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
