@@ -57,7 +57,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 14; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 15; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -86,6 +86,23 @@ const PERK_IDS = ['observe', 'heavylock', 'cctv', 'bed'];
 // 상점 목록에 그 도구가 없으면(직접 고친 목록) 도구 없이도 쓸 수 있음
 const TOOL_REQ = { 'Tie their hands': 'rope', 'Tie them up completely': 'rope', 'Gag them': 'gag' };
 const TOOL_UNDO = ['Untie their hands', 'Untie their legs', 'Remove the gag']; // 푸는 버튼도 도구 칸에 같이 (도구 없어도 보임)
+// 상점 도구에 적힌 명령을 지금 판의 수치에 맞춰 붙임 (수치 이름·id 둘 다 받음, 판에 없는 수치는 버림)
+function toolCommands(g) {
+    const st = g.board.stats, out = [];
+    const idOf = (k) => st.find((x) => x.id === k || x.name === k || x.name_ko === k)?.id;
+    const fix = (m, lo, hi) => { const r = {}; for (const [k, v] of Object.entries(m || {})) { const id = idOf(k); if (id) r[id] = clamp(v, lo, hi); } return r; };
+    for (const it of shopList()) {
+        if (it.kind !== 'tool' || !it.commands) continue;
+        for (const c of it.commands) {
+            if (g.board.commands.some((x) => x.name === c.name)) continue;
+            const effects = fix(c.effects, -30, 30);
+            if (!Object.keys(effects).length) continue;
+            out.push({ ...c, effects, react: fix(c.react, -3, 3), require: fix(c.require, 0, 100), tool: it.id });
+        }
+    }
+    return out;
+}
+function allCmds(g) { return [...g.board.commands, ...toolCommands(g)]; }
 function toolOf(c) { return c?.tool || TOOL_REQ[c?.name] || ''; }
 function missingTool(g, c) {
     const id = toolOf(c);
@@ -113,6 +130,22 @@ function normShop(arr) {
             const nc = normCond(x.cond); if (nc.cond) it.cond = nc.cond; // 먹이기·씻기기 같은 상태 변화
         }
         if (kind === 'potion') it.amount = clamp(Math.round(+x.amount || 50), 1, 100);
+        if (kind === 'tool') {
+            // 도구로 쓸 명령을 상점 쪽에 같이 적을 수 있음 (명령 편집에 tool을 따로 안 적어도 됨)
+            const raw = Array.isArray(x.commands) ? x.commands : x.command ? [x.command] : [];
+            const cmds = [];
+            for (const c of raw.slice(0, 6)) {
+                if (!c || typeof c !== 'object' || !c.name) continue;
+                const nums = (m) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {}).filter(([, v]) => Number.isFinite(+v)).map(([k, v]) => [String(k), +v]));
+                cmds.push({
+                    name: String(c.name).slice(0, 24), ...(c.name_ko ? { name_ko: String(c.name_ko).slice(0, 24) } : {}),
+                    desc: String(c.desc ?? '').slice(0, 140), ...(c.desc_ko ? { desc_ko: String(c.desc_ko).slice(0, 140) } : {}),
+                    cost: clamp(Math.round(+c.cost || 10), 0, 100), effects: nums(c.effects), react: nums(c.react), require: nums(c.require),
+                    force: !!c.force, ...(CATS.some(([k]) => k === c.cat) ? { cat: c.cat } : {}), ...normCond(c.cond),
+                });
+            }
+            if (cmds.length) it.commands = cmds;
+        }
         seen.add(id); out.push(it);
     }
     return out;
@@ -587,7 +620,6 @@ function confineTemplate(ch) {
         ['Check the locks', '문단속 점검', 'Check the door, the window and the locks', '문·창문·자물쇠를 점검한다', 5, {}, { security: 25 }, {}, true],
         ['Intimidate', '위협하기', 'Make it clear what happens if they try to leave', '도망치면 어떻게 되는지 똑똑히 알려준다', 10, {}, { fear: 10, escape: -8, wariness: 5, affection: -5 }, { fear: 1, resignation: 0.5 }, true],
         ['Soothe', '달래기', 'Calm them down', '진정시킨다', 10, {}, { fear: -8, wariness: -4, affection: 2, escape: 2 }, { wariness: -1, affection: 1 }],
-        ['Give a gift', '선물 주기', 'Bring them something they would like', '좋아할 만한 것을 가져다준다', 10, {}, { affection: 6, wariness: -2 }, { affection: 1, wariness: -1 }],
         ['"No one is coming"', '"아무도 안 와"', 'Tell them nobody is looking for them', '아무도 찾으러 오지 않는다고 말한다', 10, {}, { resignation: 8, escape: -7, fear: 4, affection: -2 }, { resignation: 1, fear: 0.5, escape: -0.5 }, true],
         ['Stand guard at the door', '문 앞 지키기', 'Stay by the door for a long while', '한참 동안 문 앞을 지킨다', 20, {}, { security: 15, escape: -3, fear: 3 }, {}, true],
         // ── 추가 명령 ──
@@ -680,7 +712,6 @@ function defaultTemplate(ch, lang = 'ko', mode = 'free') {
         ['Ask how they are doing', '안부 묻기', 'Ask how their day has been', '오늘 하루 어땠는지 묻는다', 5, {}, { comfort: 4, trust: 2, stress: -2 }, { comfort: 1 }, 'talk'],
         ['Cheer them on', '응원하기', 'Encourage them about something they are working on', '하고 있는 일을 응원해준다', 5, {}, { stress: -5, trust: 2, affection: 2 }, { trust: 1 }, 'talk'],
         ['Tease', '놀리기', 'Play a light prank', '살짝 장난을 친다', 5, {}, { comfort: 4, stress: 5, affection: 1 }, { comfort: 1, stress: -1 }, 'talk'],
-        ['Give a gift', '선물 주기', 'Hand over a small gift', '작은 선물을 건넨다', 10, {}, { affection: 8, trust: 2 }, { affection: 1 }, 'talk'],
         ['Apologize', '사과하기', 'Apologize for something you did', '잘못한 일을 사과한다', 10, {}, { trust: 4, stress: -4, affection: 1 }, { trust: 1, stress: -1 }, 'talk'],
         ['Ask a favor', '부탁하기', 'Ask for something', '무언가를 부탁한다', 10, { trust: 30 }, { trust: 5, stress: 4 }, { trust: 1 }, 'talk'],
         ['Listen to worries', '고민 들어주기', 'Listen to what is on their mind', '속마음을 들어준다', 15, { comfort: 30 }, { trust: 8, stress: -8, affection: 3 }, { comfort: 1, trust: 1 }, 'talk'],
@@ -1866,7 +1897,7 @@ function upgradeBoard(g, ch) {
     const fresh = normalizeBoard(defaultTemplate(ch, g.lang, mode), ch, g.lang, mode).commands;
     for (const c of b.commands) if (c.name === 'Keep watch all night') { const f = fresh.find((x) => x.name === 'Stand guard at the door'); if (f) Object.assign(c, { name: f.name, name_ko: f.name_ko, desc: f.desc, desc_ko: f.desc_ko }); }
     if (mode === 'free') b.commands = b.commands.filter((c) => c.name !== 'Physical touch'); // 손잡기·포옹·키스로 나뉨
-    b.commands = b.commands.filter((c) => !['Slam the wall', 'Grab by the collar', 'Search the room'].includes(c.name)); // 위협하기 하나로 합침
+    b.commands = b.commands.filter((c) => !['Slam the wall', 'Grab by the collar', 'Search the room', 'Give a gift'].includes(c.name) && !/^(give (a |them a )?gift|선물 ?주기)$/i.test(c.name_ko || '') && !/^give (a |them a )?gift$/i.test(c.name)); // 위협하기 하나로 합침 · 선물은 산 선물 버튼으로
     for (const c of b.commands) if (c.name === 'Intimidate' && c.name_ko === '겁주기') c.name_ko = '위협하기';
     for (const c of b.commands) { const f = fresh.find((x) => x.name === c.name); if (f) { c.cat = f.cat; if (f.cond && !c.cond) c.cond = f.cond; } }
     for (const f of fresh) if (!b.commands.some((c) => c.name === f.name)) b.commands.push(f);
@@ -1890,7 +1921,7 @@ function renderGame(g, ch) {
     upgradeBoard(g, ch);
     const b = g.board;
     const talents = allTalents(g);
-    const cmdItems = b.commands.map((c, i) => {
+    const cmdItems = allCmds(g).map((c, i) => {
         if (!cmdShown(g, c)) return null;
         const locked = Object.entries(c.require || {}).filter(([id, min]) => (g.values[id] ?? 0) < min);
         const lockTxt = locked.map(([id, min]) => `${statKoName(b, id)} ${min}`).join(', ');
@@ -1915,6 +1946,7 @@ function renderGame(g, ch) {
         return list.length ? `<div class="tdc-cat">${label}</div>${list.map((x) => x.html).join('')}` : '';
     }).join('');
     const toolList = cmdItems.filter((x) => x && x.cat === 'tool');
+    const invItems = shopList().filter((it) => (it.kind === 'gift' || it.kind === 'potion') && owns(it.id)); // 산 선물·약은 맨 아래
     const toolCmds = toolList.length ? `<div class="tdc-cat">도구</div>${toolList.map((x) => x.html).join('')}` : '';
     const log = g.log.slice(-30).map((e, idx, arr) => {
         const last = idx === arr.length - 1;
@@ -1945,9 +1977,8 @@ function renderGame(g, ch) {
   </div>
   <div class="tdc-log">${log}${busy && !translatingId ? '<div class="tdc-entry"><div class="tdc-dim">쓰는 중…</div></div>' : ''}</div>
 </div>
-${o.cmdHide ? '' : `<div class="tdc-cmds">${cmds}<div class="tdc-cat">기타</div>
-  ${shopList().filter((it) => it.kind !== 'perk' && it.kind !== 'tool' && owns(it.id)).map((it) => `<button class="tdc-cmd item" data-a="item" data-k="${it.id}" ${busy || g.ended ? 'disabled' : ''} title="${esc(it.desc_ko)}"><span class="tdc-cmd-name">${esc(it.name_ko)} ×${store().inv[it.id]}<small class="tdc-cost ${it.kind === 'gift' ? '' : 'gain'}">${it.kind === 'gift' ? GIFT_COST : `+${it.amount ?? 50}`}</small></span><span class="tdc-cmd-sub">${esc(it.desc_ko)}</span></button>`).join('')}
-  ${toolCmds}
+${o.cmdHide ? '' : `<div class="tdc-cmds">${cmds}${toolCmds}${invItems.length ? '<div class="tdc-cat">가진 선물 · 약</div>' : ''}
+  ${invItems.map((it) => `<button class="tdc-cmd item" data-a="item" data-k="${it.id}" ${busy || g.ended ? 'disabled' : ''} title="${esc(it.desc_ko)}"><span class="tdc-cmd-name">${esc(it.name_ko)} ×${store().inv[it.id]}<small class="tdc-cost ${it.kind === 'gift' ? '' : 'gain'}">${it.kind === 'gift' ? GIFT_COST : `+${it.amount ?? 50}`}</small></span><span class="tdc-cmd-sub">${esc(it.desc_ko)}</span></button>`).join('')}
 </div>`}
 ${g.ended ? `<div class="tdc-free"><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button><button class="tdc-btn" data-a="switch" ${busy ? 'disabled' : ''}>첫 화면으로</button></div>` : ''}
 <div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button><input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : '행동 지시'}" title="${g.ended ? '' : `직접 행동을 써요 (예: 우산을 씌워준다) · 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button>${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 켜 두면 글이 나오자마자 한글로 번역해요">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}</div>
@@ -2288,7 +2319,7 @@ async function maybeEscape(g, ch, resting = false) {
 }
 
 async function doCommand(g, ch, i) {
-    const cmd = g.board.commands[i];
+    const cmd = allCmds(g)[i];
     if (!cmd) return;
     await runCommand(g, ch, cmd);
 }
@@ -2331,13 +2362,14 @@ async function doRest(g, ch) {
 // 직접 입력 분류: 어떤 버튼과 비슷한지 + 관계에서 얼마나 큰 걸음인지 (아주 짧은 AI 호출)
 // → 잠긴 버튼을 직접 입력으로 우회하거나, 목록에 없는 큰 행동을 쉽게 성공하는 걸 막는다
 async function classifyFree(g, ch, text) {
-    const list = g.board.commands.map((c, i) => `${i + 1}. ${c.name} — ${c.desc}`).join('\n');
+    const cmds = allCmds(g).filter((c) => !missingTool(g, c));
+    const list = cmds.map((c, i) => `${i + 1}. ${c.name} — ${c.desc}`).join('\n');
     const out = await ai('You classify a player action in a text game. Output only the tag, nothing else.',
         `[Commands]\n${list}\n\n[Player's action — may be in Korean]\n${text}\n\n[Current relationship]\n${statusBlock(g)}\n\nReply with exactly one line: <<CMD n INT k>>\n- n: the number of the command this action is essentially the same as (or a variant of), or 0 if none.\n- k: how big a step this action is for ${ch.name} given the current relationship: 1 = casual/everyday, 2 = personal or intimate, 3 = very intimate, extreme or a huge ask.`, 60);
     const m = String(out || '').match(/CMD\s*(\d+)\D+?(\d)/i);
     if (!m) return { cmd: null, intensity: 1 };
     const n = +m[1];
-    return { cmd: n >= 1 && n <= g.board.commands.length ? g.board.commands[n - 1] : null, intensity: clamp(+m[2] || 1, 1, 3) };
+    return { cmd: n >= 1 && n <= cmds.length ? cmds[n - 1] : null, intensity: clamp(+m[2] || 1, 1, 3) };
 }
 
 // 직접 입력의 판정용 가짜 명령: 비슷한 버튼의 조건·반응을 물려받고, 큰 행동이면 호감 조건이 붙는다
@@ -2606,7 +2638,7 @@ function renderShop() {
 </div>`;
 }
 
-const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "tool"(도구 — 한 번 사면 계속. 명령의 tool 칸에 이 id를 적으면 그 명령이 생김) / "perk"(영구 — observe·heavylock·cctv·bed만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · cond: 선물이 바꾸는 상태 {"feed": true} 먹임 / {"clean": "full"} 씻김 · amount: 물약 회복량';
+const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "tool"(도구 — 한 번 사면 계속. commands: [{"name","name_ko","desc","desc_ko","cost","effects","react","force","cat"}] 로 이 도구로 쓸 명령을 같이 적으면 사는 순간 도구 칸에 버튼이 생김. 명령 편집에 "tool": id를 적어도 됨) / "perk"(영구 — observe·heavylock·cctv·bed만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · cond: 선물이 바꾸는 상태 {"feed": true} 먹임 / {"clean": "full"} 씻김 · amount: 물약 회복량';
 
 function shopEditor() {
     const custom = Array.isArray(store().shopCustom) && normShop(store().shopCustom).length;
