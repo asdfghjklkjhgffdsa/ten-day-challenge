@@ -68,7 +68,9 @@ function calmOf(g) {
     const c = condOf(g);
     return Number.isFinite(c.calm) ? clamp(Math.round(c.calm), 0, 100) : (CALM_START[g.board.temper] ?? 65);
 }
-function setCalm(g, v) { condOf(g).calm = clamp(Math.round(v), 0, 100); }
+// 갇혀 지내는 날이 길어질수록 평정심이 회복될 수 있는 한계가 내려감: 1일 100 → 하루 −5 → 10일 55 (침대가 있으면 +10)
+function calmCap(g) { return clamp(100 - 5 * ((g.day || 1) - 1) + (owns('bed') ? 10 : 0), 40, 100); }
+function setCalm(g, v) { condOf(g).calm = clamp(Math.round(v), 0, calmCap(g)); }
 function calmLevel(v) { return v <= 0 ? '탈진' : v < 30 ? '무너짐' : v < 60 ? '흔들림' : v < 80 ? '버팀' : '침착함'; }
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
@@ -1229,7 +1231,7 @@ function nightDrift(g) {
             if (owns('bed')) dc += 3;
             if (scaredOnce(g) && val(g, 'fear') >= 20 && dc > 0) { dc = Math.floor(dc / 3); notes.push('뒤숭숭해서 잠을 설침'); } // 겁주던 사람이 잘해 주니 마음이 더 어지러움
             if (calmOf(g) < 30) { addD(d, 'resignation', 1); notes.push('마음이 무너져 체념'); }
-            setCalm(g, calmOf(g) + dc);
+            setCalm(g, calmOf(g) + dc - Math.ceil((g.day || 1) / 3)); // 갇혀 있는 하루하루가 조금씩 깎음
         }
         if (c.pain) c.pain = Math.max(0, c.pain - PAIN_NIGHT);
         if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
