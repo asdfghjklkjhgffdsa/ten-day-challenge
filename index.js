@@ -30,9 +30,9 @@ const ESCAPE_FROM_DAY = 5; // 감금 모드: 이 날부터 탈출을 시도할 �
 const ctx = () => SillyTavern.getContext();
 
 // ───────────────────────── 엔딩 보상 · 상점 ─────────────────────────
-const ENDING_POINTS = { good: 10, normal: 5, bad: 1 };
+const ENDING_POINTS = { good: 10, normal: 5, bad: 2 };
 const ENDING_KO = { good: '굿 엔딩', normal: '노말 엔딩', bad: '배드 엔딩' };
-const WON_PER_POINT = 400; // 굿 4000 · 노말 2000 · 배드 400원 (노말 7~8판이면 영구템 다 모임)
+const WON_PER_POINT = 400; // 굿 4000 · 노말 2000 · 배드 800원 (노말 7~8판이면 영구템 다 모임)
 // 명령 종류: 상호작용 / 통제 / 스킨십 (버튼 칸에서 묶어서 보여줌)
 const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
@@ -46,7 +46,7 @@ const CMD_CAT = {
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
 function inToolRow(c) { return !!toolOf(c) || TOOL_UNDO.includes(c.name); }
 const HEART_WALL = 70; // 이 호감부터는 아이템 없이 잘 안 오름
-const GOOD_AFF = 90; // 굿 엔딩에 필요한 호감 (감금 모드)
+const GOOD_AFF = 93; // 굿 엔딩에 필요한 호감 (감금 모드)
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
@@ -74,7 +74,7 @@ const SHOP = [
     { id: 'kappa', kind: 'potion', price: 500, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '캐릭터 체력 +50' },
     { id: 'observe', kind: 'perk', price: 4000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
     { id: 'heavylock', kind: 'perk', price: 2500, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
-    { id: 'bed', kind: 'perk', price: 3000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
+    { id: 'bed', kind: 'perk', price: 3000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 경계 −3, 공포 −1, 호감 +2' },
     { id: 'rope', kind: 'tool', price: 500, name: 'Rope', name_ko: '밧줄', desc_ko: '감금 모드: 손 묶어두기 · 완전 결박하기를 쓸 수 있어요' },
     { id: 'gag', kind: 'tool', price: 300, name: 'Gag', name_ko: '재갈', desc_ko: '감금 모드: 재갈 물리기를 쓸 수 있어요' },
     { id: 'cctv', kind: 'perk', price: 5000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
@@ -1138,7 +1138,7 @@ function nightDrift(g) {
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
         if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
         g.touchedToday = false;
-        if (owns('bed')) { addD(d, 'fear', -3); addD(d, 'wariness', -3); addD(d, 'affection', 2); notes.push('푹신한 침대에서 잠'); }
+        if (owns('bed')) { addD(d, 'fear', -1); addD(d, 'wariness', -3); addD(d, 'affection', 2); notes.push('푹신한 침대에서 잠'); }
     } else {
         addD(d, 'stress', -5);
         if (val(g, 'stress') >= 60) { addD(d, 'comfort', -2); notes.push('스트레스가 쌓여 날카로움'); }
