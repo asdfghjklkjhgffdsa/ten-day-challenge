@@ -898,6 +898,68 @@ function applyDeltas(g, deltas) {
     return { changes, events };
 }
 
+// ───────── 수치끼리 주고받기 (era식 연동) ─────────
+// 행동 하나의 직접 효과 말고, 지금 상태에 따라 다른 수치가 같이 흔들린다.
+const has = (g, id) => id in g.values;
+const val = (g, id) => g.values[id] ?? 0;
+function isViolent(cmd) { return !!cmd?.force && (cmd.effects?.fear ?? 0) >= 7 && (cmd.effects?.affection ?? 0) < 0; }
+function isKind(cmd) { return !!cmd && !cmd.force && ((cmd.effects?.affection ?? 0) > 0 || (cmd.effects?.comfort ?? 0) > 0); }
+function addD(d, id, n) { d[id] = (d[id] || 0) + n; }
+
+// 행동 직후 연동: { deltas, notes[] }
+function actionDrift(g, cmd, refused) {
+    const d = {}, notes = [];
+    if (!cmd) return { deltas: d, notes };
+    if (g.board.mode === 'confine') {
+        if (isViolent(cmd)) {
+            g.violence = (g.violence || 0) + 1;
+            if (val(g, 'affection') >= 40) { addD(d, 'affection', -3); addD(d, 'resignation', 2); notes.push('믿었던 만큼 상처'); }
+            if (val(g, 'resignation') >= 60) { addD(d, 'wariness', -2); notes.push('길들여져 덜 경계'); }
+            if (g.violence >= 3) { addD(d, 'escape', 3); notes.push('계속 맞자 도망칠 마음'); }
+        } else if (isKind(cmd) && !refused) {
+            if (val(g, 'fear') >= 50) { addD(d, 'affection', 2); addD(d, 'fear', -2); notes.push('겁먹은 뒤의 다정함'); }
+            if ((g.violence || 0) > 0) { addD(d, 'wariness', 1); notes.push('때린 날이라 의심'); }
+        }
+        if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
+    } else {
+        if (isKind(cmd) && !refused && val(g, 'stress') >= 60) { addD(d, 'comfort', 2); addD(d, 'stress', -2); notes.push('지쳐 있던 차에 위로'); }
+        if (refused && has(g, 'stress')) { addD(d, 'stress', 2); notes.push('거절당해 어색함'); }
+    }
+    for (const k of Object.keys(d)) if (!has(g, k)) delete d[k];
+    return { deltas: d, notes };
+}
+
+// 밤사이 연동 (하루 마치기 때): { deltas, notes[] }
+function nightDrift(g) {
+    const d = {}, notes = [];
+    if (g.board.mode === 'confine') {
+        const c = condOf(g), fed = c.hunger < 50, clean = c.dirt < 45, beaten = (g.violence || 0) > 0;
+        if (!beaten) { addD(d, 'fear', fed && clean ? -6 : -3); notes.push('공포가 조금 가라앉음'); }
+        if (val(g, 'fear') >= 70) { addD(d, 'escape', -3); notes.push('너무 무서워 엄두를 못 냄'); }
+        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
+        if (val(g, 'resignation') >= 50) addD(d, 'escape', -2);
+        if (val(g, 'fear') >= 50 && val(g, 'escape') <= 40) { addD(d, 'resignation', 3); notes.push('체념이 깊어짐'); }
+        if (val(g, 'affection') >= 30) addD(d, 'resignation', 1);
+        if (!beaten && fed) addD(d, 'wariness', -2);
+        if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
+        if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
+    } else {
+        addD(d, 'stress', -5);
+        if (val(g, 'stress') >= 60) { addD(d, 'comfort', -2); notes.push('스트레스가 쌓여 날카로움'); }
+        if (val(g, 'affection') >= 50 && val(g, 'comfort') >= 40) { addD(d, 'trust', 1); notes.push('함께 있는 게 익숙해짐'); }
+    }
+    g.violence = 0;
+    for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
+    return { deltas: d, notes };
+}
+
+// 같은 수치가 두 번 바뀌면 처음 값 → 마지막 값으로 합침
+function mergeChanges(a, b) {
+    const out = a.map((x) => ({ ...x }));
+    for (const x of b) { const y = out.find((z) => z.id === x.id); if (y) y.after = x.after; else out.push({ ...x }); }
+    return out.filter((x) => x.after !== x.before);
+}
+
 // 명령이 지금 수치에서 얼마나 먹히는지: score -50(전혀 안 먹힘) ~ +50(아주 잘 먹힘)
 function reactScore(g, cmd) {
     const guard = g.board.escape?.guard;
@@ -1922,6 +1984,8 @@ async function afterAction(g, ch, newDay) {
     if (!newDay) return;
     const prevDay = g.day - 1;
     let decay = '';
+    const night = nightDrift(g); // 밤사이 수치 연동 (배고픔·청결이 쌓이기 전 상태 기준)
+    const nr = applyDeltas(g, night.deltas);
     if (g.board.mode === 'confine') { const c = condOf(g); c.dirt = clamp(c.dirt + DIRT_PER_DAY, 0, 100); c.hunger = clamp(c.hunger + HUNGER_PER_DAY, 0, 100); }
     const guard = g.board.escape?.guard;
     if (guard && guard in g.values) {
@@ -1929,7 +1993,8 @@ async function afterAction(g, ch, newDay) {
         g.values[guard] = clamp(before - (owns('heavylock') ? Math.ceil(SECURITY_DECAY / 2) : SECURITY_DECAY), 0, 100);
         if (g.values[guard] !== before) decay = `, ${statKoName(g.board, guard)} ${g.values[guard] - before}`;
     }
-    pushLog(g, { kind: 'day', day: g.day, slot: 0, action: `── ${g.day}일째 ──`, changes: `체력 +${g.lastRecovery ?? 0}${g.lastRecoveryPct ? ` (줄어든 만큼의 ${g.lastRecoveryPct}%)` : ''} → ${g.stamina}${decay}` });
+    pushLog(g, { kind: 'day', day: g.day, slot: 0, action: `── ${g.day}일째 ──`, changes: `체력 +${g.lastRecovery ?? 0}${g.lastRecoveryPct ? ` (줄어든 만큼의 ${g.lastRecoveryPct}%)` : ''} → ${g.stamina}${decay}${nr.changes.length ? ` · 밤사이: ${describeChanges(g, nr.changes)}` : ''}${night.notes.length ? ` (${night.notes.join(', ')})` : ''}` });
+    addEvents(g, { day: g.day, slot: 0 }, nr.events);
     persist(g); render();
     const sum = summarizeDay(g, ch, prevDay); // AI 줄에 들어가서 차례대로 실행됨
     if (g.board.dayLimit && g.day > g.board.dayLimit) {
@@ -2013,9 +2078,12 @@ async function runCommand(g, ch, cmd) {
     const cost = costOf(g, cmd); // 수치가 바뀌기 전 관계로 계산
     if (busy || g.ended || g.stamina < cost) return;
     const { refused, crit, deltas, score } = rollCommand(g, cmd);
-    const { changes, events } = applyDeltas(g, deltas);
+    const r1 = applyDeltas(g, deltas);
+    const drift = actionDrift(g, cmd, refused && !cmd.force);
+    const r2 = applyDeltas(g, drift.deltas);
+    const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
     applyCond(g, cmd.cond, refused && !cmd.force);
-    const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) });
+    const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + (drift.notes.length ? ` · ${drift.notes.join(', ')}` : '') });
     const newDay = advanceTime(g, refused ? Math.ceil(cost / 2) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
     addEvents(g, entry, events);
@@ -2115,8 +2183,11 @@ async function doFree() {
         const gt = takeGist(body);
         entry.text = stripStatusTail(stripLeadTitle(gt.text)); entry.gist = gt.gist; setOutfit(g, gt.outfit);
         if (!entry.text) throw new Error('AI가 빈 답을 줬어요');
-        const { changes, events } = applyDeltas(g, clean);
-        entry.changes = describeChanges(g, changes) || '변화 없음';
+        const r1 = applyDeltas(g, clean);
+        const drift = actionDrift(g, cls.cmd, result === 'refused');
+        const r2 = applyDeltas(g, drift.deltas);
+        const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
+        entry.changes = (describeChanges(g, changes) || '변화 없음') + (drift.notes.length ? ` · ${drift.notes.join(', ')}` : '');
         addEvents(g, entry, events);
         drafts.free = '';
     } catch (err) {
