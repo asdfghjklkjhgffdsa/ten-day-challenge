@@ -2731,7 +2731,7 @@ async function doEnding(g, ch, early = false) {
     const p = personaOf(g);
     const grade = endingGrade(g);
     const situation = g.board.mode === 'confine'
-        ? `${g.board.dayLimit} days have passed and ${ch.name} is still in the room — ${p.name} kept them there.`
+        ? `${g.board.dayLimit} days have passed. On the morning of day ${g.board.dayLimit + 1}, ${p.name} unlocks the door and lets ${ch.name} go — the ${g.board.dayLimit} days are over and ${ch.name} is free to leave.`
         : early ? `The player has chosen to end the story here, on day ${g.day}.` : `The ${g.board.dayLimit} days are over.`;
     const header = `[Ending] ${situation}
 Write the ending scene based on EVERYTHING that happened between ${ch.name} and ${p.name} in this playthrough — the story summary, the full list of actions below, the recent scenes and the current stat levels. Call back to specific moments from the story.
@@ -2740,7 +2740,7 @@ Write the ending scene based on EVERYTHING that happened between ${ch.name} and 
 ${storyDigest(g)}
 
 [Ending grade — already decided by the game from the final stats, you must follow it] ${GRADE_EN[grade]}
-Write an ending that fits this grade and the final stat levels.
+${g.board.mode === 'confine' ? `What ${ch.name} does with their freedom is YOUR choice as the writer, decided from who they are, the final stat levels, the marks and the whole story — for example: choosing to stay, walking away and never coming back, running, going home and keeping ${p.name} at a stranger's distance, trying to forget it all, or coming back later on their own terms. Pick what this ${ch.name} would really do; do not default to the happiest or the darkest option. The grade sets the overall tone of how these days ended between them (a GOOD ending can still be a departure if it fits; a NORMAL one can still be staying out of resignation), but it must not override who they are.` : 'Write an ending that fits this grade and the final stat levels.'}
 End the scene with a short, evocative title for this ending in 【】 (a real name for the ending, not just the grade). Then, on the very last line, write exactly this tag and nothing after it:
 <<ENDING ${grade.toUpperCase()}>>`;
     await narrate(g, ch, entry, header);
