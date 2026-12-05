@@ -212,3 +212,11 @@
 /* 명령 버튼 JSON 편집 */
 #tdc-root .tdc-cmdedit summary { cursor: pointer; font-weight: 600; }
 #tdc-root .tdc-cmdedit textarea { font-family: var(--monoFontFamily, monospace); font-size: .8em; white-space: pre; overflow-x: auto; margin: 6px 0; }
+
+/* 현재 상황 (옷 · 손 · 청결) */
+.tdc-cond { margin: .4em 0 .6em; padding: .4em .5em; border: 1px solid var(--SmartThemeBorderColor, #444); border-radius: 6px; font-size: .9em; }
+.tdc-cond-h { opacity: .7; font-size: .9em; margin-bottom: .2em; }
+.tdc-cond > div:not(.tdc-cond-h) { display: flex; gap: .5em; line-height: 1.5; }
+.tdc-cond span { opacity: .7; flex: none; width: 2.5em; }
+.tdc-cond b { font-weight: normal; overflow-wrap: anywhere; }
+.tdc-cond b.warn { color: #e05555; }

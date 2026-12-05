@@ -34,10 +34,11 @@ const ENDING_POINTS = { good: 10, normal: 5, bad: 1 };
 const ENDING_KO = { good: '굿 엔딩', normal: '노말 엔딩', bad: '배드 엔딩' };
 const WON_PER_POINT = 100;
 // 명령 종류: 상호작용 / 통제 / 스킨십 (버튼 칸에서 묶어서 보여줌)
-const CATS = [['talk', '상호작용'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
+const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
     'Check the locks': 'control', 'Intimidate': 'control', '"No one is coming"': 'control', 'Stand guard at the door': 'control', 'Keep watch all night': 'control',
-    'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control',
+    'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control',
+    'Wash them': 'care', 'Tell them to wash up': 'care', 'Give them a change of clothes': 'care', 'Bring a meal': 'care', 'Tend to their wounds': 'care',
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
@@ -50,11 +51,11 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return cmd.cost + extraCost(reactScore(g, cmd)); }
 function freeCost(g) { return FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score); }
-const CMD_VER = 5; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 6; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
-// kind: gift(캐릭터에게 주는 소모품) · potion(내 체력 회복) · perk(한 번 사면 영구)
+// kind: gift(캐릭터에게 주는 소모품) · potion(캐릭터 체력 회복) · perk(한 번 사면 영구)
 const SHOP = [
     { id: 'flowers', kind: 'gift', price: 1000, name: 'Bouquet of flowers', name_ko: '꽃다발', desc_ko: '호감↑ 경계↓', effects: { affection: 5, wariness: -2, stress: -2 } },
     { id: 'dessert', kind: 'gift', price: 800, name: 'Fancy dessert', name_ko: '고급 디저트', desc_ko: '호감↑ 공포↓', effects: { affection: 4, fear: -2, comfort: 2 } },
@@ -62,7 +63,7 @@ const SHOP = [
     { id: 'book', kind: 'gift', price: 1500, name: 'A book to pass the time', name_ko: '책', desc_ko: '체념↑ 호감↑', effects: { affection: 3, resignation: 3, comfort: 3 } },
     { id: 'clothes', kind: 'gift', price: 2500, name: 'New clothes', name_ko: '새 옷', desc_ko: '호감↑', effects: { affection: 6, comfort: 3 } },
     { id: 'accessory', kind: 'gift', price: 3000, name: 'Accessory', name_ko: '액세서리', desc_ko: '호감↑↑', effects: { affection: 8, trust: 2 } },
-    { id: 'kappa', kind: 'potion', price: 1000, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '내 체력 +50' },
+    { id: 'kappa', kind: 'potion', price: 1000, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '캐릭터 체력 +50' },
     { id: 'observe', kind: 'perk', price: 10000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
     { id: 'heavylock', kind: 'perk', price: 5000, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
     { id: 'cctv', kind: 'perk', price: 12000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
@@ -562,7 +563,12 @@ function confineTemplate(ch) {
         ['Bring news from outside', '바깥 소식 전하기', 'Tell them what is happening outside', '바깥에서 무슨 일이 있는지 알려준다', 10, {}, { affection: 3, wariness: -3, fear: -2, escape: 4 }, { affection: 0.5, wariness: -0.5 }],
         ['Search the room', '방 뒤지기', 'Search the room and take away anything that could help an escape', '탈출에 쓸 만한 물건을 찾아 치운다', 10, {}, { security: 12, escape: -4, wariness: 4, affection: -3 }, { wariness: 1 }, true],
         ['Silent treatment', '말 안 하기', 'Come in, do what needs doing and leave without a word', '들어와서 할 일만 하고 아무 말 없이 나간다', 5, {}, { resignation: 4, fear: 3, affection: -2, wariness: 2 }, { resignation: 0.5 }, true],
-        ['Tie their hands', '손 묶어두기', 'Bind their hands so they cannot work at the lock', '자물쇠를 만지지 못하게 손을 묶어둔다', 10, {}, { escape: -9, security: 10, fear: 7, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true],
+        ['Tie their hands', '손 묶어두기', 'Bind their hands so they cannot work at the lock', '자물쇠를 만지지 못하게 손을 묶어둔다', 10, {}, { escape: -9, security: 10, fear: 7, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true, { bound: true }],
+        ['Untie their hands', '손 풀어주기', 'Untie the binding on their hands', '묶어둔 손을 풀어준다', 5, {}, { wariness: -4, fear: -3, affection: 3, escape: 3, security: -8 }, {}, true, { bound: false }],
+        // ── 돌보기: 씻기·옷 ──
+        ['Tell them to wash up', '씻으라고 하기', 'Bring towels and tell them to go wash up', '수건을 건네고 씻고 오라고 한다', 5, {}, { resignation: 2, wariness: -1, fear: -1 }, { resignation: 1, wariness: -0.5 }, false, { clean: 'self' }],
+        ['Wash them', '씻겨주기', 'Help them wash up with warm water and a towel', '따뜻한 물과 수건으로 씻겨준다', 15, { affection: 20 }, { affection: 4, wariness: -3, fear: -2, resignation: 2 }, { affection: 1.5, wariness: -1.5, fear: -0.5 }, false, { clean: 'full' }],
+        ['Give them a change of clothes', '갈아입을 옷 주기', 'Bring clean clothes for them to change into', '깨끗한 갈아입을 옷을 가져다준다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -0.5, affection: 0.5 }, false, { clothes: true }],
         ['Eat together', '같이 밥 먹기', 'Sit down and share a meal with them', '같이 앉아서 밥을 먹는다', 10, { affection: 15 }, { wariness: -5, fear: -2, affection: 5, resignation: 2 }, { affection: 1, wariness: -1 }],
         ['Play a game together', '같이 게임하기', 'Play cards or a board game together', '카드나 보드게임을 같이 한다', 10, { affection: 20 }, { affection: 5, wariness: -3, escape: -2, resignation: 2 }, { affection: 1, wariness: -0.5 }],
         // ── 스킨십 (호감 조건) ──
@@ -573,8 +579,8 @@ function confineTemplate(ch) {
         ['Promise to let them go', '보내주겠다고 약속', 'Promise to let them go someday', '언젠가 보내주겠다고 약속한다', 10, { affection: 25 }, { escape: -10, wariness: -5, affection: 3 }, { affection: 1, wariness: -1 }],
         ['Let them walk the house', '집 안 걷게 해주기', 'Let them out of the room for a while', '잠시 방 밖으로 나오게 해준다', 15, { affection: 30 }, { wariness: -8, fear: -4, affection: 6, security: -15 }, { affection: 1, wariness: -1 }],
         ['Open up to them', '속마음 털어놓기', 'Tell them why you did this', '왜 이렇게 했는지 털어놓는다', 15, { affection: 40 }, { affection: 8, escape: -6, resignation: 3 }, { affection: 1.5, wariness: -1 }],
-    ].map(([ne, nk, de, dk, cost, require, effects, react, force]) => ({
-        name: t(ne, nk), desc: t(de, dk), cost: cost * COST_MULT, require, effects, react: react || {}, force: !!force,
+    ].map(([ne, nk, de, dk, cost, require, effects, react, force, cond]) => ({
+        name: t(ne, nk), desc: t(de, dk), cost: cost * COST_MULT, require, effects, react: react || {}, force: !!force, ...(cond ? { cond } : {}),
         ...(en ? { name_ko: nk, desc_ko: dk } : {}),
     }));
     const ms = [
@@ -664,6 +670,16 @@ function defaultTemplate(ch, lang = 'ko', mode = 'free') {
 }
 
 // AI가 준 판(또는 직접 고친 판)을 검사·보정
+// 명령이 바꾸는 캐릭터 상태: bound(true/false), clean('self' 스스로 씻음 / 'full' 씻겨줌), clothes(true 갈아입음)
+function normCond(c) {
+    if (!c || typeof c !== 'object') return {};
+    const o = {};
+    if (typeof c.bound === 'boolean') o.bound = c.bound;
+    if (c.clean === 'self' || c.clean === 'full') o.clean = c.clean;
+    if (c.clothes === true) o.clothes = true;
+    return Object.keys(o).length ? { cond: o } : {};
+}
+
 function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
     const b = (raw && typeof raw === 'object') ? raw : {};
     const mode = b.mode === 'confine' || b.mode === 'free' ? b.mode : modeHint;
@@ -735,7 +751,7 @@ function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
         if (!c || !c.name) continue;
         const effects = fixMap(c.effects, -30, 30);
         if (!Object.keys(effects).length) continue;
-        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, react: fixMap(c.react, -3, 3), force: !!c.force, cat: catOf(c) });
+        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, react: fixMap(c.react, -3, 3), force: !!c.force, cat: catOf(c), ...normCond(c.cond) });
     }
     if (out.commands.length < 1) out.commands = base.commands.filter((c) => Object.keys(c.effects).every((k) => statIds.has(k)));
     for (const m of (Array.isArray(b.milestones) ? b.milestones : []).slice(0, 12)) {
@@ -780,6 +796,50 @@ function statusBlock(g) {
     const lines = g.board.stats.map((s) => `- ${s.name}: ${g.values[s.id]}${smin(s) < 0 ? ` (scale ${smin(s)} to 100)` : '/100'} (${statLevel(s, g.values[s.id])})${s.negative ? ' [higher is worse]' : ''}`);
     const t = allTalents(g).map((x) => `${x.name}${x.desc ? ` (${x.desc})` : ''}`).join(', ');
     return `${lines.join('\n')}${t ? `\n- Traits: ${t}` : ''}`;
+}
+
+// ── 캐릭터 상태 (옷 · 결박 · 청결 · 체력) — 장면이 이어지도록 AI에 같이 보낸다 ──
+const DIRT_PER_DAY = 20;
+function charName(g) { return g.charName || 'the character'; }
+function condOf(g) {
+    if (!g.cond) g.cond = { outfit: '', outfit_ko: '', bound: false, dirt: 0 };
+    return g.cond;
+}
+function dirtLevel(d, en) {
+    const i = d < 20 ? 0 : d < 45 ? 1 : d < 70 ? 2 : 3;
+    return (en ? ['Clean', 'A little grubby', 'Dirty', 'Filthy'] : ['깨끗함', '조금 꼬질함', '지저분함', '더러움'])[i];
+}
+function energyLevel(g, en) {
+    const r = g.stamina / g.maxStamina;
+    const i = r >= 0.7 ? 0 : r >= 0.4 ? 1 : r >= 0.15 ? 2 : 3;
+    return (en ? ['Rested', 'A bit tired', 'Tired', 'Exhausted'] : ['쌩쌩함', '조금 지침', '지침', '녹초'])[i];
+}
+function condBlock(g) {
+    const c = condOf(g), confine = g.board.mode === 'confine';
+    const name = charName(g);
+    return [
+        `- ${name}'s energy: ${g.stamina}/${g.maxStamina} (${energyLevel(g, true)})`,
+        `- Wearing: ${c.outfit || '(not described yet — decide something fitting and keep it)'}`,
+        confine || c.bound ? `- Hands: ${c.bound ? 'BOUND (tied up, cannot use their hands freely)' : 'free'}` : '',
+        confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
+    ].filter(Boolean).join('\n');
+}
+function applyCond(g, cond, refused) {
+    if (!cond) return;
+    const c = condOf(g);
+    if (typeof cond.bound === 'boolean' && (!refused || cond.bound === false)) c.bound = cond.bound;
+    if (refused) return;
+    if (cond.clean) c.dirt = cond.clean === 'full' ? 0 : Math.min(c.dirt, 5);
+    if (cond.clothes) { c.outfit = 'a clean change of clothes the player just brought (describe it)'; c.outfit_ko = '플레이어가 가져온 깨끗한 옷'; }
+}
+function condSide(g) {
+    const c = condOf(g), confine = g.board.mode === 'confine';
+    const rows = [
+        ['옷', c.outfit_ko || c.outfit || '아직 모름'],
+        confine || c.bound ? ['손', c.bound ? '묶임' : '풀림'] : null,
+        confine ? ['청결', dirtLevel(c.dirt, false)] : null,
+    ].filter(Boolean);
+    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${k === '손' && c.bound ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
 
 function applyDeltas(g, deltas) {
@@ -909,10 +969,14 @@ function timeLabel(g, day, slot) {
 // AI에 넘기는 최근 장면: 영어 판은 영어 원문, 행동 이름도 AI용(영어) 이름
 // 장면마다 AI가 붙여 주는 한 줄 요약 (<<GIST: ...>>). 없으면 장면 마지막 두 문장으로 대신
 function takeGist(raw) {
-    let gist = '';
-    const text = String(raw || '').replace(/<<\s*GIST\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { if (!gist) gist = x.trim(); return ''; }).trim();
-    return { text, gist: gist.slice(0, 300) };
+    let gist = '', outfit = null;
+    const text = String(raw || '')
+        .replace(/<<\s*GIST\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { if (!gist) gist = x.trim(); return ''; })
+        .replace(/<<\s*OUTFIT\s*[:=]?\s*([\s\S]*?)>>\s*/gi, (_, x) => { const [en, k] = x.split('|').map((v) => v.trim()); if (en) outfit = { en: en.slice(0, 160), ko: (k || '').slice(0, 80) }; return ''; })
+        .trim();
+    return { text, gist: gist.slice(0, 300), outfit };
 }
+function setOutfit(g, o) { if (!o) return; const c = condOf(g); c.outfit = o.en; c.outfit_ko = o.ko || ''; }
 function lastSentences(text, n = 2, max = 260) {
     const parts = String(text || '').replace(/\s+/g, ' ').trim().match(/[^.!?。…]+[.!?。…]+["”’」』)]*|[^.!?。…]+$/g) || [];
     const t = parts.slice(-n).join(' ').trim();
@@ -929,7 +993,7 @@ function lastSceneTail(g) {
     const e = g.log.filter((x) => x.text && !x.ending).slice(-1)[0];
     return e ? lastSentences(e.text, 2, 260) : '';
 }
-const GIST_RULE = 'After the scene, add one line in exactly this format: <<GIST: one English sentence summarizing what happened in this scene>>';
+const GIST_RULE = 'After the scene, add one line in exactly this format: <<GIST: one English sentence summarizing what happened in this scene>>\nIf what the character is wearing changed in this scene or was not described yet, also add one line: <<OUTFIT: short English description | 같은 내용 짧은 한국어>>';
 
 function narrTokens() {
     const o = store().options, l = o.narrLen;
@@ -976,6 +1040,7 @@ Rules:
 - Write in ${outLang(g.lang)}, ${len} of novel-style prose. Always include ${ch.name}'s dialogue.
 - Do not put a title, heading or label at the top (no [Title], 【…】, # or bold header). Start directly with the prose.
 ${confine}- ${ch.name}'s attitude, tone and distance must match the current stat levels (the states in parentheses). When stats are low, they do not open up easily.
+- Keep ${ch.name}'s condition consistent from scene to scene: clothes, bound hands, hygiene and energy (the energy is ${ch.name}'s own physical energy — when it is low they look and act tired).
 - Never mention numbers or game terms like "affection points".
 - The card's first message (greeting) has nothing to do with this game. Do not reuse its lines or scene.
 - Do not write ${p.name}'s dialogue or inner thoughts at length. Their actions go only as far as given.
@@ -994,6 +1059,9 @@ ${lastSceneTail(g) || '(first scene)'}
 
 [Current state — after this action]
 ${statusBlock(g)}
+
+[${charName(g)}'s condition — keep it consistent]
+${condBlock(g)}
 
 ${header}${extra ? `\n${extra}` : ''}
 
@@ -1478,7 +1546,7 @@ function upgradeBoard(g, ch) {
     const fresh = normalizeBoard(defaultTemplate(ch, g.lang, mode), ch, g.lang, mode).commands;
     for (const c of b.commands) if (c.name === 'Keep watch all night') { const f = fresh.find((x) => x.name === 'Stand guard at the door'); if (f) Object.assign(c, { name: f.name, name_ko: f.name_ko, desc: f.desc, desc_ko: f.desc_ko }); }
     if (mode === 'free') b.commands = b.commands.filter((c) => c.name !== 'Physical touch'); // 손잡기·포옹·키스로 나뉨
-    for (const c of b.commands) { const f = fresh.find((x) => x.name === c.name); if (f) c.cat = f.cat; }
+    for (const c of b.commands) { const f = fresh.find((x) => x.name === c.name); if (f) { c.cat = f.cat; if (f.cond && !c.cond) c.cond = f.cond; } }
     for (const f of fresh) if (!b.commands.some((c) => c.name === f.name)) b.commands.push(f);
     b.cmdVer = CMD_VER;
     persist(g);
@@ -1530,8 +1598,9 @@ function renderGame(g, ch) {
 <button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="menu">☰</button><button class="tdc-x" data-a="close">✕</button></div>
 <div class="tdc-body">
   <div class="tdc-side">
-    <div class="tdc-sta"><span>내 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span></div>
+    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span></div>
     ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 탈출하면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}</div>`; })() : ''}
+    ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
     ${talents.length ? `<div class="tdc-tal">${talents.map((t) => `<span title="${esc(ko(t, 'desc'))}">${esc(ko(t, 'name'))}</span>`).join('')}</div>` : ''}
   </div>
@@ -1756,8 +1825,8 @@ async function narrate(g, ch, entry, header, extra = '') {
     entry.header = header; entry.extra = extra;
     busy = true; render();
     try {
-        const { text, gist } = takeGist(await ai(narrationSystem(g, ch, !!entry.ending), narrationPrompt(g, header, extra), entry.ending ? clamp(narrTokens() + 3000, 1500, 16000) : narrTokens(), undefined, presetNamesOf(g, ch)));
-        entry.text = stripLeadTitle(text); entry.gist = gist;
+        const { text, gist, outfit } = takeGist(await ai(narrationSystem(g, ch, !!entry.ending), narrationPrompt(g, header, extra), entry.ending ? clamp(narrTokens() + 3000, 1500, 16000) : narrTokens(), undefined, presetNamesOf(g, ch)));
+        entry.text = stripLeadTitle(text); entry.gist = gist; setOutfit(g, outfit);
         entry.error = null;
         entry.ko = ''; entry.koError = null;
         if (!entry.text) entry.error = 'AI가 빈 답을 줬어요';
@@ -1783,6 +1852,7 @@ async function afterAction(g, ch, newDay) {
     if (!newDay) return;
     const prevDay = g.day - 1;
     let decay = '';
+    if (g.board.mode === 'confine') condOf(g).dirt = clamp(condOf(g).dirt + DIRT_PER_DAY, 0, 100);
     const guard = g.board.escape?.guard;
     if (guard && guard in g.values) {
         const before = g.values[guard];
@@ -1825,7 +1895,7 @@ function escapeChance(g, resting = false) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     if (will < 35) return 0;
     // 이제 하루에 행동을 여러 번 하므로 행동마다는 낮게, 밤(하루 마치기)에 높게
-    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4), 0, resting ? 0.6 : 0.2);
+    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4) * (g.cond?.bound ? 0.5 : 1), 0, resting ? 0.6 : 0.2);
 }
 
 function escapeSuccess(g) {
@@ -1874,6 +1944,7 @@ async function runCommand(g, ch, cmd) {
     if (busy || g.ended || g.stamina < cost) return;
     const { refused, crit, deltas, score } = rollCommand(g, cmd);
     const { changes, events } = applyDeltas(g, deltas);
+    applyCond(g, cmd.cond, refused && !cmd.force);
     const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) });
     const newDay = advanceTime(g, refused ? Math.ceil(cost / 2) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
@@ -1925,7 +1996,7 @@ async function doFree() {
     const text = drafts.free.trim();
     if (!g || !text || busy || g.ended) return;
     const fcost = freeCost(g);
-    if (g.stamina < fcost) { toastr.info('체력이 모자라요. 하루 마치기를 눌러 다음 날로 넘어가세요.', '10일 챌린지'); return; }
+    if (g.stamina < fcost) { toastr.info(`${ch.name}이(가) 너무 지쳤어요. 하루 마치기를 눌러 쉬게 해 주세요.`, '10일 챌린지'); return; }
     const en = g.lang === 'en';
     // 버튼처럼 성공·거절·대성공은 확장이 먼저 굴린다 (지금 수치 전체 분위기 기준). AI는 그 결과에 맞춰 쓰고, 어떤 수치가 움직일지만 고른다.
     busy = true; render();
@@ -1936,6 +2007,7 @@ async function doFree() {
     const result = Math.random() < odds.refuse ? 'refused' : Math.random() < odds.crit ? 'crit' : 'ok';
     const like = cls.cmd ? ` (≈${ko(cls.cmd, 'name')})` : '';
     const step = cls.intensity >= 2 ? (cls.intensity === 3 ? ' · 아주 큰 걸음' : ' · 큰 걸음') : '';
+    if (cls.cmd?.cond) applyCond(g, cls.cmd.cond, result === 'refused' && !cls.cmd.force);
     const entry = newEntry(g, { kind: 'act', action: `직접: ${text.slice(0, 60)}${like}${step}`, actionAi: text.slice(0, 200), free: true, result });
     const ids = g.board.stats.map((s) => `"${s.id}" (${s.name}${s.negative ? ', higher is worse' : ''})`).join(', ');
     const header = `[Action] What the player wrote${en ? ' (may be in Korean — understand it, but write the scene in English)' : ''}: ${text}
@@ -1971,7 +2043,7 @@ async function doFree() {
             if (neg) clean[neg.id] = Math.round(rand(2, 5));
         }
         const gt = takeGist(body);
-        entry.text = stripLeadTitle(gt.text); entry.gist = gt.gist;
+        entry.text = stripLeadTitle(gt.text); entry.gist = gt.gist; setOutfit(g, gt.outfit);
         if (!entry.text) throw new Error('AI가 빈 답을 줬어요');
         const { changes, events } = applyDeltas(g, clean);
         entry.changes = describeChanges(g, changes) || '변화 없음';
@@ -2128,7 +2200,7 @@ async function useItem(g, ch, id) {
     if ('affection' in g.values) react.affection = 1;
     if ('wariness' in g.values) react.wariness = -1;
     const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: `The player gives ${ch.name} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false };
-    if (g.stamina < costOf(g, cmd)) { toastr.info('체력이 모자라요. 하루 마치기를 눌러 다음 날로 넘어가세요.', '10일 챌린지'); return; }
+    if (g.stamina < costOf(g, cmd)) { toastr.info(`${ch.name}이(가) 너무 지쳤어요. 하루 마치기를 눌러 쉬게 해 주세요.`, '10일 챌린지'); return; }
     m.inv[id]--; save();
     await runCommand(g, ch, cmd);
 }
