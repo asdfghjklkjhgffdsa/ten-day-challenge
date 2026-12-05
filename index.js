@@ -1343,8 +1343,9 @@ function commandOdds(g, cmd) {
         if (scaredOnce(g)) shortfall = Math.max(0, shortfall - val(g, 'resignation') * 0.5); // 겁먹고 체념한 상대는 거부하지 못함
     }
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
-    const moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
-    const markK = g.board.mode === 'confine' ? (1 - 0.1 * markOf(g, 'submit')) * (1 + 0.05 * markOf(g, 'hate')) : 1;
+    let moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
+    if (moodRefuse && g.board.mode === 'confine' && scaredOnce(g)) moodRefuse *= (1 - clamp(val(g, 'fear'), 0, 100) / 200) * (calmOf(g) < 30 ? 0.8 : 1); // 한 번 크게 겁먹은 상대는 무서워서 잘 못 뿌리침
+    const markK = g.board.mode === 'confine' ? (1 - 0.1 * markOf(g, 'submit')) : 1;
     const refuse = clamp((1 - (1 - lockRefuse) * (1 - moodRefuse)) * markK, 0, 0.97) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
     const mult = clamp(1 + score / 100, 0.6, 1.5);
@@ -1416,14 +1417,14 @@ function advanceTime(g, staminaCost) {
     return false;
 }
 
-// 밤사이 체력 회복: 기본 30 + 남은 빈 칸의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
-const NIGHT_BASE = 30;
+// 밤사이 체력 회복: 기본 45 + 남은 빈 칸의 40~65% + 캐릭터 분위기(좋은 수치 - 나쁜 수치)에 따라 ±20%p
+const NIGHT_BASE = 45;
 function nightRecovery(g) {
     const guard = g.board.escape?.guard;
     const st = g.board.stats.filter((x) => x.id !== guard);
     const avg = (arr) => (arr.length ? arr.reduce((a, x) => a + normVal(g, x.id), 0) / arr.length : 50);
     const mood = avg(st.filter((x) => !x.negative)) - avg(st.filter((x) => x.negative));
-    // 기본 30을 먼저 채우고, 그래도 빈 칸의 40~65%(+ 분위기 ±20, 20~80%)를 더 채운다
+    // 기본 45를 먼저 채우고, 그래도 빈 칸의 40~65%(+ 분위기 ±20, 20~80%)를 더 채운다
     const pct = clamp(Math.round(rand(40, 65) + mood / 5), 20, 80);
     const base = Math.min(NIGHT_BASE, g.maxStamina - g.stamina);
     const rest = g.maxStamina - g.stamina - base;
@@ -2116,7 +2117,7 @@ function renderGame(g, ch) {
 <button class="tdc-x tdc-txt" data-a="shop">상점</button><button class="tdc-x" data-a="menu">☰</button><button class="tdc-x" data-a="close">✕</button></div>
 <div class="tdc-body">
   <div class="tdc-side">
-    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 30 + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
+    <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 ${NIGHT_BASE} + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
     ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? (escapeSigns(g) ? `내일부터 · <b>탈출을 준비하는 기색</b>` : `없음 (${ESCAPE_FROM_DAY}일째부터)`) : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
@@ -2503,7 +2504,7 @@ async function runCommand(g, ch, cmd) {
     const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
     applyCond(g, cmd.cond, refused && !cmd.force);
     const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + ([...kindNotes, ...drift.notes].length ? ` · ${[...kindNotes, ...drift.notes].join(', ')}` : '') });
-    const newDay = advanceTime(g, refused ? Math.ceil(cost / 2) : cost);
+    const newDay = advanceTime(g, refused ? Math.ceil(cost / 3) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
     addEvents(g, entry, events);
     persist(g); render();
