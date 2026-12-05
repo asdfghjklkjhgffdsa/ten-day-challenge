@@ -815,7 +815,7 @@ function statusBlock(g) {
 
 // ── 캐릭터 상태 (옷 · 결박 · 청결 · 체력) — 장면이 이어지도록 AI에 같이 보낸다 ──
 const DIRT_PER_DAY = 20;
-const HUNGER_PER_DAY = 25; // 하루마다 쌓임. 식사하면 0
+const HUNGER_PER_DAY = 20; // 밤마다 쌓임 + 행동마다 3~5. 식사하면 0
 // 배고픔 50 이상이면 체력이 더 듦: 50~59 +5%, 60~69 +10% … 100 +30%
 function hungerMult(g) {
     const h = g?.cond?.hunger ?? 0;
@@ -977,6 +977,7 @@ function rollCommand(g, cmd) {
 // 행동은 체력만 쓰고 시간은 흐르지 않는다. 날은 '하루 마치기'로만 넘어감.
 function advanceTime(g, staminaCost) {
     g.stamina = clamp(g.stamina - staminaCost, 0, g.maxStamina);
+    if (g.board.mode === 'confine') { const c = condOf(g); c.hunger = clamp(c.hunger + Math.round(rand(3, 5)), 0, 100); }
     return false;
 }
 
