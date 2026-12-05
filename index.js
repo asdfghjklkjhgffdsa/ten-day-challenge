@@ -50,7 +50,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 // 이 행동이 잘 먹히는 사이(반응 점수 +10 이상)면 그대로, 싫어할수록 더 듦 (점수 -50이면 +5)
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return cmd.cost + extraCost(reactScore(g, cmd)); }
-function freeCost(g) { return FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score); }
+function freeCost(g) { return FREE_COST; } // 행동 지시는 늘 10 (확장이 알아서 깎음)
 const CMD_VER = 6; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
@@ -1640,7 +1640,7 @@ ${o.cmdHide ? '' : `<div class="tdc-cmds ${o.cmdInfo ? 'info' : ''}">${cmds}<div
   <button class="tdc-cmd rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 줄어든 체력의 일부(%)가 랜덤으로 회복돼요 (캐릭터 분위기가 좋을수록 더)"><span class="tdc-cmd-name">하루 마치기<small class="tdc-cost gain">회복</small></span><span class="tdc-cmd-sub">다음 날 · 줄어든 체력의 40~65% 회복 (분위기에 따라 ±)</span></button>
 </div>`}
 ${g.ended ? `<div class="tdc-free"><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button><button class="tdc-btn" data-a="switch" ${busy ? 'disabled' : ''}>첫 화면으로</button></div>` : ''}
-<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button>${o.cmdHide ? '' : `<button class="tdc-tog ${o.cmdInfo ? 'on' : ''}" data-a="cmdinfo" title="효과·조건 자세히 보기">ⓘ</button>`}${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 켜 두면 글이 나오자마자 한글로 번역해요">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}<input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : `행동 지시 · 체력 ${freeCost(g)}`}" title="${g.ended ? '' : `직접 행동을 써요 (예: 우산을 씌워준다) · 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button></div>
+<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button>${o.cmdHide ? '' : `<button class="tdc-tog ${o.cmdInfo ? 'on' : ''}" data-a="cmdinfo" title="효과·조건 자세히 보기">ⓘ</button>`}${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 켜 두면 글이 나오자마자 한글로 번역해요">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}<input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : '행동 지시'}" title="${g.ended ? '' : `직접 행동을 써요 (예: 우산을 씌워준다) · 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button></div>
 ${menuOpen ? renderMenu(g) : ''}`;
 }
 
