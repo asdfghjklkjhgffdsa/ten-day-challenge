@@ -846,7 +846,7 @@ function condBlock(g) {
     return [
         `- ${name}'s energy: ${g.stamina}/${g.maxStamina} (${energyLevel(g, true)})`,
         `- Wearing: ${c.outfit || '(not described yet — decide something fitting and keep it)'}`,
-        confine || c.bound ? `- Hands: ${c.bound ? 'BOUND (tied up, cannot use their hands freely)' : 'free'}` : '',
+        confine || c.bound ? `- Hands: ${c.bound ? `BOUND — ${name}'s wrists are tied together with rope. ${name} CANNOT grab, grip, push, hit, hold things or use either hand on their own; they can only strain against the rope, twist or move their bound wrists together. This stays true until the player unties them.` : 'free'}` : '',
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
@@ -1078,7 +1078,7 @@ Rules:
 - Do not put a title, heading or label at the top (no [Title], 【…】, # or bold header). Start directly with the prose.
 - Output only the scene prose (plus the tag lines asked for). No status panel, date/time/location line, stat list or info box — the game shows those itself, even if other instructions ask for one.
 ${confine}- ${ch.name}'s attitude, tone and distance must match the current stat levels (the states in parentheses). When stats are low, they do not open up easily.
-- Keep ${ch.name}'s condition consistent from scene to scene: clothes, bound hands, hygiene and energy (the energy is ${ch.name}'s own physical energy — when it is low they look and act tired).
+- Keep ${ch.name}'s condition consistent from scene to scene: clothes, bound hands (if bound, never write ${ch.name} using their hands freely — re-read the condition before writing any hand movement), hygiene, hunger and energy (the energy is ${ch.name}'s own physical energy — when it is low they look and act tired).
 - Never mention numbers or game terms like "affection points".
 - The card's first message (greeting) has nothing to do with this game. Do not reuse its lines or scene.
 - Do not write ${p.name}'s dialogue or inner thoughts at length. Their actions go only as far as given.
