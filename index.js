@@ -1145,7 +1145,9 @@ function actionDrift(g, cmd, refused) {
         if (!refused || cmd.force) {
             const fe = cmd.effects?.fear ?? 0;
             if (cmd.force && fe > 0) setCalm(g, calmOf(g) - Math.round(fe * 0.35) - (painOf(g) >= 45 ? 1 : 0)); // 위협·폭력·방치·결박
-            else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75)); // 달래기·책·담요 등
+            else if (isKind(cmd) && scaredOnce(g) && val(g, 'fear') >= 20) { // 겁주던 사람이 다정하게 굴면 오히려 마음이 흔들림
+                setCalm(g, Math.max(Math.min(calmOf(g), 10), calmOf(g) - 3)); notes.push('무섭던 사람의 다정함에 흔들림'); // 무너지게는 해도 탈진까지는 안 감
+            } else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75)); // 달래기·책·담요 등
         }
         const hurt = PAIN_OF[cmd.name] ?? (cmd.pain || 0);
         if (hurt > 0 && !refused) {
