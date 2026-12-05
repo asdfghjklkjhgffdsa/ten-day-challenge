@@ -74,11 +74,20 @@ const SHOP = [
     { id: 'observe', kind: 'perk', price: 10000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
     { id: 'heavylock', kind: 'perk', price: 5000, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
     { id: 'bed', kind: 'perk', price: 6000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
+    { id: 'rope', kind: 'perk', price: 700, name: 'Rope', name_ko: '밧줄', desc_ko: '감금 모드: 손 묶어두기 · 완전 결박하기를 쓸 수 있어요' },
+    { id: 'gag', kind: 'perk', price: 500, name: 'Gag', name_ko: '재갈', desc_ko: '감금 모드: 재갈 물리기를 쓸 수 있어요' },
     { id: 'cctv', kind: 'perk', price: 12000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
 ];
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
 // 영구 물품(perk)은 효과가 코드에 묶여 있어서 아는 것(단서 보기·자물쇠·카메라)만 쓸 수 있음
-const PERK_IDS = ['observe', 'heavylock', 'cctv', 'bed'];
+const PERK_IDS = ['observe', 'heavylock', 'cctv', 'bed', 'rope', 'gag'];
+// 도구가 있어야 쓸 수 있는 명령. 상점 목록에 그 도구가 없으면(직접 고친 목록) 도구 없이도 쓸 수 있음
+const TOOL_REQ = { 'Tie their hands': 'rope', 'Tie them up completely': 'rope', 'Gag them': 'gag' };
+function missingTool(g, c) {
+    const id = TOOL_REQ[c?.name];
+    if (!id || g.board.mode !== 'confine' || owns(id)) return null;
+    return shopList().find((it) => it.id === id) || null;
+}
 function normShop(arr) {
     const out = [], seen = new Set();
     for (const x of Array.isArray(arr) ? arr : []) {
@@ -1882,17 +1891,18 @@ function renderGame(g, ch) {
         const lockTxt = locked.map(([id, min]) => `${statKoName(b, id)} ${min}`).join(', ');
         const cost = costOf(g, c);
         const noSta = g.stamina < cost;
+        const tool = missingTool(g, c);
         const odds = commandOdds(g, c);
         const eye = owns('observe');
         const cv = isViolent(c) && b.mode === 'confine' && b.temper ? (() => { const fx = { ...c.effects }; temperShift(g, fx); return { ...c, effects: fx }; })() : c; // 성향 반영해서 보여줌
         const eff = eye ? expectRange(g, cv, odds) : Object.entries(cv.effects).map(([id, d]) => `${statKoName(b, id)}${d > 0 ? '↑' : '↓'}`).join(' ');
         const oddsTxt = `${c.force ? '강제 · ' : ''}반응 ${reactKo(odds.score)}${eye ? ` · 거절 ${pctTxt(odds.refuse)} · 대성공 ${pctTxt(odds.crit)}` : ''}`;
-        const tip = [ko(c, 'desc'), eff, cost ? `체력 ${cost}${cost > c.cost ? ` (기본 ${c.cost} + 관계 ${cost - c.cost})` : ''}` : '', oddsTxt, locked.length ? `필요: ${lockTxt}` : ''].filter(Boolean).join('\n');
+        const tip = [ko(c, 'desc'), eff, cost ? `체력 ${cost}${cost > c.cost ? ` (기본 ${c.cost} + 관계 ${cost - c.cost})` : ''}` : '', oddsTxt, locked.length ? `필요: ${lockTxt}` : '', tool ? `${tool.name_ko}이(가) 있어야 해요 (상점)` : ''].filter(Boolean).join('\n');
         const rc = '';
-        return { cat: catOf(c), html: `<button class="tdc-cmd ${locked.length ? 'locked' : ''} ${rc}" data-a="cmd" data-i="${i}" ${busy || noSta || g.ended ? 'disabled' : ''} title="${esc(tip)}">
+        return { cat: catOf(c), html: `<button class="tdc-cmd ${locked.length || tool ? 'locked' : ''} ${rc}" data-a="cmd" data-i="${i}" ${busy || noSta || tool || g.ended ? 'disabled' : ''} title="${esc(tip)}">
   <span class="tdc-cmd-name"><span class="tdc-cmd-label">${esc(ko(c, 'name'))}</span><small class="tdc-cost">${cost}</small></span>
   ${eye ? `<span class="tdc-cmd-eye">${odds.refuse >= 0.005 ? `거절 ${pctTxt(odds.refuse)} · ` : ''}${esc(eff)}</span>` : ''}
-  <span class="tdc-cmd-sub">${esc(eff)}<br>${esc(oddsTxt)}${locked.length ? `<br>필요: ${esc(lockTxt)}` : ''}</span></button>` };
+  <span class="tdc-cmd-sub">${esc(eff)}<br>${esc(oddsTxt)}${locked.length ? `<br>필요: ${esc(lockTxt)}` : ''}${tool ? `<br>필요: ${esc(tool.name_ko)} (상점)` : ''}</span></button>` };
     });
     // 종류별로 묶어서: 상호작용 → 통제 → 스킨십
     const cmds = CATS.map(([k, label]) => {
@@ -2277,7 +2287,7 @@ async function doCommand(g, ch, i) {
 
 async function runCommand(g, ch, cmd) {
     const cost = costOf(g, cmd); // 수치가 바뀌기 전 관계로 계산
-    if (busy || g.ended || g.stamina < cost) return;
+    if (busy || g.ended || g.stamina < cost || missingTool(g, cmd)) return;
     await ensureTraits(g, ch);
     const { refused, crit, deltas, score } = rollCommand(g, cmd);
     if (isViolent(cmd) && g.board.mode === 'confine') temperShift(g, deltas);
@@ -2345,6 +2355,8 @@ async function doFree() {
     busy = true; render();
     let cls = { cmd: null, intensity: 1 };
     try { cls = await classifyFree(g, ch, text); } catch (err) { console.warn('[10일 챌린지] 직접 입력 분류 실패 — 일반 판정', err); }
+    const noTool = missingTool(g, cls.cmd);
+    if (noTool) { busy = false; render(); toastr.info(`${noTool.name_ko}이(가) 없어서 할 수 없어요. 상점에서 사 오세요.`, '10일 챌린지'); return; }
     const judge = freeJudgeCmd(g, cls);
     const odds = commandOdds(g, judge);
     const result = Math.random() < odds.refuse ? 'refused' : Math.random() < odds.crit ? 'crit' : 'ok';
@@ -2584,7 +2596,7 @@ function renderShop() {
 </div>`;
 }
 
-const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "perk"(영구 — observe·heavylock·cctv·bed만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · cond: 선물이 바꾸는 상태 {"feed": true} 먹임 / {"clean": "full"} 씻김 · amount: 물약 회복량';
+const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "perk"(영구 — observe·heavylock·cctv·bed·rope·gag만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · cond: 선물이 바꾸는 상태 {"feed": true} 먹임 / {"clean": "full"} 씻김 · amount: 물약 회복량';
 
 function shopEditor() {
     const custom = Array.isArray(store().shopCustom) && normShop(store().shopCustom).length;
