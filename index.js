@@ -54,7 +54,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 12; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 13; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -578,7 +578,6 @@ function confineTemplate(ch) {
         ['Tend to their wounds', '몸 상태 챙기기', 'Check on scrapes, bruises and how they are feeling', '다친 데나 아픈 데가 없는지 챙긴다', 10, {}, { wariness: -5, fear: -3, affection: 4 }, { wariness: -1, fear: -0.5 }],
         ['Apologize', '사과하기', 'Apologize for what you have done', '이렇게 한 것을 사과한다', 10, {}, { wariness: -3, affection: 3, escape: 2 }, { affection: 1, wariness: -1 }],
         ['Bring news from outside', '바깥 소식 전하기', 'Tell them what is happening outside', '바깥에서 무슨 일이 있는지 알려준다', 10, {}, { affection: 3, wariness: -3, fear: -2, escape: 4 }, { affection: 0.5, wariness: -0.5 }],
-        ['Search the room', '방 뒤지기', 'Search the room and take away anything that could help an escape', '탈출에 쓸 만한 물건을 찾아 치운다', 10, {}, { security: 12, escape: -4, wariness: 4, affection: -3 }, { wariness: 1 }, true],
         ['Silent treatment', '말 안 하기', 'Come in, do what needs doing and leave without a word', '들어와서 할 일만 하고 아무 말 없이 나간다', 5, {}, { resignation: 4, fear: 3, affection: -2, wariness: 2 }, { resignation: 0.5 }, true],
         ['Tie their hands', '손 묶어두기', 'Bind their hands so they cannot work at the lock', '자물쇠를 만지지 못하게 손을 묶어둔다', 10, {}, { escape: -9, security: 10, fear: 7, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true, { bound: true }],
         // ── 위협·폭력: 호감↓ 공포↑ (거절 없이 일어남) ──
@@ -1822,7 +1821,7 @@ function upgradeBoard(g, ch) {
     const fresh = normalizeBoard(defaultTemplate(ch, g.lang, mode), ch, g.lang, mode).commands;
     for (const c of b.commands) if (c.name === 'Keep watch all night') { const f = fresh.find((x) => x.name === 'Stand guard at the door'); if (f) Object.assign(c, { name: f.name, name_ko: f.name_ko, desc: f.desc, desc_ko: f.desc_ko }); }
     if (mode === 'free') b.commands = b.commands.filter((c) => c.name !== 'Physical touch'); // 손잡기·포옹·키스로 나뉨
-    b.commands = b.commands.filter((c) => !['Slam the wall', 'Grab by the collar'].includes(c.name)); // 위협하기 하나로 합침
+    b.commands = b.commands.filter((c) => !['Slam the wall', 'Grab by the collar', 'Search the room'].includes(c.name)); // 위협하기 하나로 합침
     for (const c of b.commands) if (c.name === 'Intimidate' && c.name_ko === '겁주기') c.name_ko = '위협하기';
     for (const c of b.commands) { const f = fresh.find((x) => x.name === c.name); if (f) { c.cat = f.cat; if (f.cond && !c.cond) c.cond = f.cond; } }
     for (const f of fresh) if (!b.commands.some((c) => c.name === f.name)) b.commands.push(f);
