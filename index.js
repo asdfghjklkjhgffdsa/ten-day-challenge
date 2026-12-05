@@ -57,7 +57,7 @@ const MARKS = {
     submit: { ko: '굴복', at: [8, 12, 15] },
     hate: { ko: '반발', at: [10, 18, 26] },
 };
-const HATE_FORGIVE = 3; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
+const HATE_FORGIVE = 4; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
 function markOf(g, id) { return g.board.mode === 'confine' ? (g.marks?.[id] || 0) : 0; }
 function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}${id === 'hate' && g.forgive ? ` (풀리는 중 ${g.forgive}/${HATE_FORGIVE})` : ''}`).join(' · '); }
 function dayStartSnap(g) { if (!g.dayStart) g.dayStart = { ...g.values }; return g.dayStart; }
@@ -1082,7 +1082,7 @@ function kindShift(g, cmd, deltas, refused) {
             notes.push('평정심으로 버팀');
         }
         if (cv < 30) up('resignation', 1.3);
-        if (cv <= 0) { for (const id of ['fear', 'resignation', 'affection']) if (deltas[id]) deltas[id] = Math.round(deltas[id] * 0.5); notes.push('탈진해서 반응이 무뎌짐'); }
+        if (cv <= 0) { for (const [id, k] of [['fear', 0.6], ['resignation', 0.6], ['affection', 0.8]]) if (deltas[id]) deltas[id] = Math.round(deltas[id] * k); notes.push('탈진해서 반응이 무뎌짐'); }
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
     }
@@ -1158,6 +1158,7 @@ function actionDrift(g, cmd, refused) {
             if (p >= 45 && !['defiant', 'stoic'].includes(g.board.temper)) { addD(d, 'resignation', 1); notes.push('아파서 저항할 힘이 없음'); }
             c.pain = clamp(p + Math.round(hurt * (1 + 0.1 * markOf(g, 'pain'))), 0, 100);
         }
+        if (cmd.name === 'Tend to their wounds' && !refused) setCalm(g, calmOf(g) + 5); // 돌봐 주면 조금 진정
         if (cmd.name === 'Tend to their wounds' && !refused && painOf(g) > 0) {
             const c = condOf(g);
             if (c.pain >= 30) { addD(d, 'affection', 2); notes.push('아픈 데를 돌봐 줌'); }
@@ -1337,7 +1338,7 @@ function commandOdds(g, cmd) {
     let shortfall = 0;
     for (const [id, min] of Object.entries(cmd.require || {})) shortfall += Math.max(0, min - (g.values[id] ?? 0));
     if (shortfall > 0 && g.board.mode === 'confine' && catOf(cmd) === 'touch') {
-        shortfall = Math.max(0, shortfall - famOf(g) * 0.4); // 몸이 익숙하면 호감이 모자라도 받아들임
+        shortfall = Math.max(0, shortfall - famOf(g) * 0.3); // 몸이 익숙하면 호감이 모자라도 받아들임
         if (scaredOnce(g)) shortfall = Math.max(0, shortfall - val(g, 'resignation') * 0.5); // 겁먹고 체념한 상대는 거부하지 못함
     }
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
