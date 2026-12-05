@@ -71,6 +71,10 @@ function calmOf(g) {
 // 갇혀 지내는 날이 길어질수록 평정심이 회복될 수 있는 한계가 내려감: 1일 100 → 하루 −5 → 10일 55 (침대가 있으면 +10)
 function calmCap(g) { return clamp(100 - 5 * ((g.day || 1) - 1) + (owns('bed') ? 10 : 0), 40, 100); }
 function setCalm(g, v) { condOf(g).calm = clamp(Math.round(v), 0, calmCap(g)); }
+// era의 의존도처럼: 호감이 -50 이하면 '공포에 기댐'(공포·체념이 잘 쌓이고 경계는 덜 오름), 50 이상이면 '마음에 기댐'(다정함이 잘 먹힘)
+const AFF_TIER = 50;
+function affTier(g) { if (g.board.mode !== 'confine' || !has(g, 'affection')) return 0; const v = val(g, 'affection'); return v <= -AFF_TIER ? -1 : v >= AFF_TIER ? 1 : 0; }
+const AFF_TIER_KO = { '-1': '공포에 기댐', 0: '', 1: '마음에 기댐' };
 function calmLevel(v) { return v <= 0 ? '탈진' : v < 30 ? '무너짐' : v < 60 ? '흔들림' : v < 80 ? '버팀' : '침착함'; }
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
@@ -953,6 +957,7 @@ function condBlock(g) {
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
+        confine && affTier(g) ? `- Leaning: ${affTier(g) < 0 ? 'clinging to the player out of FEAR — obedient, small and careful not to provoke them; resentment is buried under dread, not gone' : 'starting to lean on the player EMOTIONALLY — they look for the player, soften at kindness and are hurt more deeply by cruelty'}` : '',
         confine ? `- Composure: ${calmOf(g)}/100 (${calmOf(g) <= 0 ? 'completely drained — numb, barely reacting, too exhausted to resist or even cry' : calmOf(g) < 30 ? 'broken down — shaky, close to tears, clinging to any kindness' : calmOf(g) < 60 ? 'rattled — trying to hold it together but cracks show' : 'holding together — still composed enough to think and push back'})` : '',
         confine && painOf(g) >= 10 ? `- Pain: ${painOf(g)}/100 (${painOf(g) >= 60 ? 'in severe pain from being hit — it shows in how they move, breathe and speak' : painOf(g) >= 30 ? 'hurting from being hit; bruises and soreness' : 'a little sore'})` : '',
         confine && marksText(g) ? `- Lasting marks left by these days: ${Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id]) => `${{ pain: 'pain (their body remembers being hurt and flinches at raised hands)', submit: 'submission (something in them has given in)', hate: 'resentment (a grudge that hardens them against the player)' }[id]} LV${markOf(g, id)}/3`).join('; ')}` : '',
@@ -984,6 +989,7 @@ function condSide(g) {
         c.gag ? ['입', '재갈'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
+        confine && affTier(g) ? ['기댐', AFF_TIER_KO[affTier(g)]] : null,
         confine ? ['평정심', `${calmLevel(calmOf(g))} ${calmOf(g)}`] : null,
         confine ? ['고통', `${painLevel(painOf(g))} ${painOf(g)}`] : null,
         confine ? ['스킨십', `${famLevel(famOf(g))} ${famOf(g)}`] : null,
@@ -1086,6 +1092,15 @@ function kindShift(g, cmd, deltas, refused) {
         if (cv <= 0) { for (const [id, k] of [['fear', 0.6], ['resignation', 0.6], ['affection', 0.8]]) if (deltas[id]) deltas[id] = Math.round(deltas[id] * k); notes.push('탈진해서 반응이 무뎌짐'); }
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
+        const at = affTier(g);
+        if (at < 0) { // 공포에 기댐: 겁과 체념은 더 깊이, 경계·반감은 덜
+            up('fear', 1.2); up('resignation', 1.2);
+            if (deltas.wariness > 0) deltas.wariness = Math.round(deltas.wariness * 0.8);
+            if (cmd.force && !isViolent(cmd) && deltas.affection < 0) deltas.affection = Math.round(deltas.affection * 1.3); // 애매한 압박은 더 아래로 (관성, 약하게)
+            notes.push('공포에 기댐');
+        } else if (at > 0 && val(g, 'affection') < HEART_WALL && !cmd.force && !(cmd.effects?.affection) && Math.random() < 0.3) { // 마음에 기댐: 별것 아닌 일에도 조금씩 (관성, 약하게)
+            deltas.affection = (deltas.affection || 0) + 1; notes.push('마음에 기댐');
+        }
     }
     if (!isKind(cmd) || refused) return notes;
     let k = WARMTHS[g.board.warmth]?.mult ?? 1;
@@ -1109,6 +1124,7 @@ function kindShift(g, cmd, deltas, refused) {
     if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
     // 체념할수록 다정함에 기대게 됨: 체념 30 → ×1.2, 60 → ×1.4, 90 → ×1.6
     if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
+    if (affTier(g) > 0 && (cmd.item || val(g, 'affection') < HEART_WALL)) { k *= 1.2; notes.push('마음에 기댐'); } // 벽 위로는 아이템만
     // 마음의 벽: 감금 모드에서 호감 70부터는 평범한 행동으로 잘 안 오름 (선물·아이템은 예외)
     if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.1; notes.push('마음의 벽'); }
     // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
@@ -1283,6 +1299,9 @@ function nightDrift(g) {
             }
         }
     }
+    const at = affTier(g);
+    if (g.board.mode === 'confine' && (g.affTier ?? 0) !== at) notes.push(at < 0 ? '공포에 기대기 시작함' : at > 0 ? '마음을 기대기 시작함' : (g.affTier < 0 ? '공포에서 조금 벗어남' : '마음이 다시 멀어짐'));
+    g.affTier = at;
     g.dayStart = null;
     g.violence = 0; g.used = {}; g.kindToday = false; g.caredToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
@@ -1345,6 +1364,7 @@ function commandOdds(g, cmd) {
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     let moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
     if (moodRefuse && g.board.mode === 'confine' && scaredOnce(g)) moodRefuse *= (1 - clamp(val(g, 'fear'), 0, 100) / 200) * (calmOf(g) < 30 ? 0.8 : 1); // 한 번 크게 겁먹은 상대는 무서워서 잘 못 뿌리침
+    if (moodRefuse && affTier(g) > 0) moodRefuse *= 0.7; // 마음에 기댄 상대는 잘 받아줌
     const markK = g.board.mode === 'confine' ? (1 - 0.1 * markOf(g, 'submit')) : 1;
     const refuse = clamp((1 - (1 - lockRefuse) * (1 - moodRefuse)) * markK, 0, 0.97) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
