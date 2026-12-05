@@ -1144,7 +1144,7 @@ function expectRange(g, cmd, odds = commandOdds(g, cmd)) {
         const react = id === g.board.escape?.guard ? 1 : odds.mult;
         const one = (r) => {
             let d = base * (mult[id] ?? 1) * react * r;
-            if (id !== g.board.escape?.guard) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히)
+            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
             else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             return Math.round(d) || Math.sign(base);
@@ -1178,7 +1178,7 @@ function rollCommand(g, cmd) {
             const react = id === g.board.escape?.guard ? 1 : odds.mult;
             let d = base * (mult[id] ?? 1) * react * rand(0.7, 1.3) * (crit ? 1.6 : 1);
             // 높을수록 잘 안 오름 (체감)
-            if (id !== g.board.escape?.guard) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히)
+            if (id !== g.board.escape?.guard && !cmd.item) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
             else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             deltas[id] = Math.round(d) || Math.sign(base);
@@ -2400,6 +2400,21 @@ function grantReward(g, entry, grade) {
     toastr.success(`${ENDING_KO[grade]} — ${pts}포인트, ${won(pts * WON_PER_POINT)}을 받았어요`, '10일 챌린지');
 }
 
+// 엔딩 등급은 수치로 정함 (AI는 그 등급에 맞춰 장면만 씀)
+// 아이템 없이 하면 노말·배드가 대부분, 아이템을 잘 쓰면 굿이 나오도록
+function endingGrade(g) {
+    const v = (id) => g.values[id] ?? 0;
+    if (g.board.mode === 'confine') {
+        if (v('affection') >= 80 && v('escape') <= 25 && v('wariness') <= 25) return 'good'; // 스스로 남고 싶어함
+        if (v('affection') >= 45 || v('resignation') >= 70) return 'normal'; // 정이 들었거나 체념함
+        return 'bad';
+    }
+    if (v('affection') >= 75 && (!('trust' in g.values) || v('trust') >= 60)) return 'good';
+    if (v('affection') >= 45 || v('trust') >= 45) return 'normal';
+    return 'bad';
+}
+const GRADE_EN = { good: 'GOOD — it ended about as well as this story could', normal: 'NORMAL — mixed; some things worked, some did not', bad: 'BAD — it went badly' };
+
 // 지금까지 한 일 전체 (엔딩용)
 function storyDigest(g) {
     return [...(g.archive || []), ...g.log].filter((e) => (e.kind === 'act' || e.kind === 'event' || e.kind === 'rest') && !e.ending)
@@ -2412,6 +2427,7 @@ async function doEnding(g, ch, early = false) {
     const entry = newEntry(g, { kind: 'act', action: '엔딩', actionAi: 'Ending', ending: 'pending', early });
     if (!early) { entry.day = g.day - 1; entry.slot = 3; }
     const p = personaOf(g);
+    const grade = endingGrade(g);
     const situation = g.board.mode === 'confine'
         ? `${g.board.dayLimit} days have passed and ${ch.name} is still in the room — ${p.name} kept them there.`
         : early ? `The player has chosen to end the story here, on day ${g.day}.` : `The ${g.board.dayLimit} days are over.`;
@@ -2421,19 +2437,13 @@ Write the ending scene based on EVERYTHING that happened between ${ch.name} and 
 [Everything the player did, in order]
 ${storyDigest(g)}
 
-Decide which ending this playthrough earned and grade it honestly from what actually happened:
-- GOOD: it ended about as well as this story could.
-- NORMAL: mixed — some things worked, some did not.
-- BAD: it went badly.
-End the scene with a short, evocative title for this ending in 【】 (a real name for the ending, not just the grade). Then, on the very last line, write exactly one of these tags and nothing after it:
-<<ENDING GOOD>> or <<ENDING NORMAL>> or <<ENDING BAD>>`;
+[Ending grade — already decided by the game from the final stats, you must follow it] ${GRADE_EN[grade]}
+Write an ending that fits this grade and the final stat levels.
+End the scene with a short, evocative title for this ending in 【】 (a real name for the ending, not just the grade). Then, on the very last line, write exactly this tag and nothing after it:
+<<ENDING ${grade.toUpperCase()}>>`;
     await narrate(g, ch, entry, header);
-    let grade = 'normal';
     const m = String(entry.text || '').match(/<<\s*ENDING\s*[:=]?\s*(GOOD|NORMAL|BAD)\s*>*/i);
-    if (m) {
-        grade = m[1].toLowerCase();
-        entry.text = entry.text.slice(0, m.index).trim();
-    }
+    if (m) entry.text = entry.text.slice(0, m.index).trim(); // 등급은 수치로 이미 정함
     if (entry.text) grantReward(g, entry, grade);
     persist(g); render();
     await autoTranslate(g, ch, entry);
@@ -2498,7 +2508,7 @@ async function useItem(g, ch, id) {
     const react = {};
     if ('affection' in g.values) react.affection = 1;
     if ('wariness' in g.values) react.wariness = -1;
-    const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: `The player gives ${ch.name} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false };
+    const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: `The player gives ${ch.name} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false, item: true };
     if (g.stamina < costOf(g, cmd)) { toastr.info(`${ch.name}이(가) 너무 지쳤어요. 하루 마치기를 눌러 쉬게 해 주세요.`, '10일 챌린지'); return; }
     m.inv[id]--; save();
     await runCommand(g, ch, cmd);
