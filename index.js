@@ -855,6 +855,7 @@ function condBlock(g) {
         confine || c.bound ? `- Hands: ${c.bound ? `BOUND — ${name}'s wrists are tied together with rope. ${name} CANNOT grab, grip, push, hit, hold things or use either hand on their own; they can only strain against the rope, twist or move their bound wrists together. This stays true until the player unties them.` : 'free'}` : '',
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
+        g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
 }
@@ -874,7 +875,7 @@ function condSide(g) {
         confine || c.bound ? ['손', c.bound ? '묶임' : '풀림'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
-        confine && g.board.temper ? ['성향', TEMPERS[g.board.temper]?.ko || '보통'] : null,
+        g.board.temper || g.board.warmth ? ['성향', [confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
     return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${k === '손' && c.bound ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
@@ -915,17 +916,54 @@ const TEMPERS = {
     stoic: { ko: '침착함', en: 'Stoic — they take threats with a cold face; fear builds slowly, and their plans do not change much.' },
     normal: { ko: '보통', en: 'Ordinary — threats scare them, but they still look for a way out.' },
 };
-async function ensureTemper(g, ch) {
-    if (g.board.mode !== 'confine' || g.board.temper) return;
-    let t = 'normal';
+// 마음 여는 정도: 다정한 행동으로 호감이 얼마나 쉽게 오르는지
+const WARMTHS = {
+    cold: { ko: '쌀쌀함', en: 'Cold — slow to warm up; kindness barely shows on the surface at first.', mult: 0.6 },
+    wary: { ko: '조심스러움', en: 'Guarded — warms up gradually, testing whether the kindness is real.', mult: 0.8 },
+    normal: { ko: '보통', en: 'Ordinary — responds to kindness at a normal pace.', mult: 1 },
+    soft: { ko: '정 많음', en: 'Soft-hearted — easily moved by kindness, even from someone they should not trust.', mult: 1.3 },
+};
+// 성향·마음 여는 정도를 카드에서 한 번 판정 (짧은 AI 호출 하나)
+async function ensureTraits(g, ch) {
+    const confine = g.board.mode === 'confine';
+    if (g.board.warmth && (!confine || g.board.temper)) return;
+    busy = true; render();
+    let t = 'normal', w = 'normal';
     try {
-        const out = await ai('You classify a fictional character. Output only one word.',
-            `[Character]\n${charSheet(g, ch, personaOf(g))}\n\nThe character is being held captive. How do they react to threats and physical intimidation, based on their personality?\nDEFIANT = gets angrier, resists harder, wants out more\nTIMID = gets scared, gives in, stops trying to escape\nSTOIC = stays cold and composed, little visible effect\nNORMAL = scared but still looks for a way out\nReply with exactly one word: DEFIANT, TIMID, STOIC or NORMAL.`, 400);
-        const m = String(out || '').toUpperCase().match(/DEFIANT|TIMID|STOIC|NORMAL/);
-        if (m) t = m[0].toLowerCase();
+        const out = await ai('You classify a fictional character. Output only the two words asked for.',
+            `[Character]\n${charSheet(g, ch, personaOf(g))}\n\n${confine ? 'The character is being held captive by the player.' : 'The character spends day-to-day time with the player.'} Based on their personality:\n1) Reaction to threats and physical intimidation — DEFIANT (angrier, resists harder, wants out more) / TIMID (scared, gives in) / STOIC (cold and composed) / NORMAL (scared but still looks for a way out)\n2) How easily kindness wins them over — COLD (very slow) / WARY (gradual) / NORMAL / SOFT (easily moved)\nReply with exactly two words, e.g. "DEFIANT WARY".`, 400);
+        const up = String(out || '').toUpperCase();
+        const m1 = up.match(/DEFIANT|TIMID|STOIC/); if (m1) t = m1[0].toLowerCase();
+        const m2 = up.match(/COLD|WARY|SOFT/); if (m2) w = m2[0].toLowerCase();
     } catch (err) { console.warn('[10일 챌린지] 성향 판정 실패 — 보통으로', err); }
-    g.board.temper = t; g.board.temperAuto = t; persist(g);
+    if (confine && !g.board.temper) { g.board.temper = t; g.board.temperAuto = t; }
+    if (!g.board.warmth) { g.board.warmth = w; g.board.warmthAuto = w; }
+    busy = false; persist(g);
 }
+
+// 다정한 행동의 호감 효과 조정: 마음 여는 정도 · 경계 · 같은 행동 반복 · 돌봄 상태
+function kindShift(g, cmd, deltas, refused) {
+    const notes = [];
+    const used = (g.used ||= {})[cmd.name] || 0;
+    g.used[cmd.name] = used + 1;
+    if (!isKind(cmd) || refused) return notes;
+    let k = WARMTHS[g.board.warmth]?.mult ?? 1;
+    if (used === 1) { k *= 0.6; notes.push('오늘 두 번째라 덜 와닿음'); }
+    else if (used >= 2) { k *= 0.3; notes.push('같은 걸 또 해서 시큰둥'); }
+    if (has(g, 'wariness')) {
+        if (val(g, 'wariness') >= 70) { k *= 0.6; notes.push('경계해서 잘 안 받아들임'); }
+        else if (val(g, 'wariness') <= 30) k *= 1.2;
+    }
+    if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
+    for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.max(1, Math.round(deltas[id] * k));
+    if (g.board.mode === 'confine' && deltas.affection > 0) {
+        const c = condOf(g);
+        if (c.hunger < 20 && c.dirt < 20) { deltas.affection += 1; notes.push('보살핌 받는 느낌'); }
+    }
+    g.kindToday = true;
+    return notes;
+}
+
 // 위협·폭력 버튼의 기본 효과를 성향에 맞게 바꿈
 function temperShift(g, deltas) {
     const t = g.board.temper || 'normal';
@@ -982,7 +1020,8 @@ function nightDrift(g) {
         if (val(g, 'stress') >= 60) { addD(d, 'comfort', -2); notes.push('스트레스가 쌓여 날카로움'); }
         if (val(g, 'affection') >= 50 && val(g, 'comfort') >= 40) { addD(d, 'trust', 1); notes.push('함께 있는 게 익숙해짐'); }
     }
-    g.violence = 0;
+    if (!g.kindToday && val(g, 'affection') > 10) { addD(d, 'affection', -1); notes.push('하루 종일 다정함이 없었음'); }
+    g.violence = 0; g.used = {}; g.kindToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
     return { deltas: d, notes };
 }
@@ -1446,6 +1485,7 @@ function onChange(e) {
     }
     if (id === 'tdc-profile') { o.profile = e.target.value; save(); }
     if (id === 'tdc-trans-profile') { o.transProfile = e.target.value; save(); }
+    if (id === 'tdc-warmth') { const g = getGame(currentChar()?.avatar); if (g && WARMTHS[e.target.value]) { g.board.warmth = e.target.value; persist(g); render(); } }
     if (id === 'tdc-temper') { const g = getGame(currentChar()?.avatar); if (g && TEMPERS[e.target.value]) { g.board.temper = e.target.value; persist(g); render(); } }
     if (id === 'tdc-autotrans') { o.autoTrans = e.target.checked; save(); render(); }
     if (id === 'tdc-ctx') { o.ctx = e.target.value === 'full' ? 'full' : 'save'; save(); }
@@ -1790,8 +1830,10 @@ function renderMenu(g) {
     }
     return `<div class="tdc-menu">
   ${lenControl()}
-  ${g.board.mode === 'confine' ? `<label>캐릭터 성향 (위협·폭력에 대한 반응)</label><select id="tdc-temper">${g.board.temper ? '' : '<option value="" selected>아직 안 정함 (처음 위협할 때 자동)</option>'}${Object.entries(TEMPERS).map(([k, v]) => `<option value="${k}" ${g.board.temper === k ? 'selected' : ''}>${v.ko}${g.board.temperAuto === k ? ' (자동 판정)' : ''}</option>`).join('')}</select>
-  <p class="tdc-dim">반항적: 위협하면 오히려 탈출 의지가 올라요 · 겁많음: 공포가 크게 오르고 금방 꺾여요 · 침착함: 효과가 약해요. 처음 위협할 때 캐릭터 카드를 보고 자동으로 정해요.</p>` : ''}
+  ${g.board.mode === 'confine' ? `<label>캐릭터 성향 (위협·폭력에 대한 반응)</label><select id="tdc-temper">${g.board.temper ? '' : '<option value="" selected>아직 안 정함 (첫 행동 때 자동)</option>'}${Object.entries(TEMPERS).map(([k, v]) => `<option value="${k}" ${g.board.temper === k ? 'selected' : ''}>${v.ko}${g.board.temperAuto === k ? ' (자동 판정)' : ''}</option>`).join('')}</select>
+  <p class="tdc-dim">반항적: 위협하면 오히려 탈출 의지가 올라요 · 겁많음: 공포가 크게 오르고 금방 꺾여요 · 침착함: 효과가 약해요. 첫 행동 때 캐릭터 카드를 보고 자동으로 정해요.</p>` : ''}
+  <label>마음 여는 정도 (다정한 행동에 대한 반응)</label><select id="tdc-warmth">${g.board.warmth ? '' : '<option value="" selected>아직 안 정함 (첫 행동 때 자동)</option>'}${Object.entries(WARMTHS).map(([k, v]) => `<option value="${k}" ${g.board.warmth === k ? 'selected' : ''}>${v.ko}${g.board.warmthAuto === k ? ' (자동 판정)' : ''}</option>`).join('')}</select>
+  <p class="tdc-dim">쌀쌀함: 호감이 0.6배 · 조심스러움: 0.8배 · 정 많음: 1.3배. 같은 행동을 하루에 반복하면 효과가 줄고, 경계가 높으면 잘 안 받아들여요.</p>
   <label>내 페르소나 (이 판)</label>${personaSelect(personaOf(g).id)}
   <p class="tdc-dim">판 중간에 바꾸면 다음 장면부터 적용돼요. 이전 장면과 요약에는 예전 이름이 남아 있어서 AI가 헷갈릴 수 있으니, 가능하면 처음 시작할 때 고르세요.</p>
   <label>쓸 AI 연결</label>${profileSelect('tdc-profile', o.profile, '실리 메인 API (지금 연결된 것)')}
@@ -2115,15 +2157,16 @@ async function doCommand(g, ch, i) {
 async function runCommand(g, ch, cmd) {
     const cost = costOf(g, cmd); // 수치가 바뀌기 전 관계로 계산
     if (busy || g.ended || g.stamina < cost) return;
-    if (isViolent(cmd) && !g.board.temper && g.board.mode === 'confine') { busy = true; render(); await ensureTemper(g, ch); busy = false; }
+    await ensureTraits(g, ch);
     const { refused, crit, deltas, score } = rollCommand(g, cmd);
     if (isViolent(cmd) && g.board.mode === 'confine') temperShift(g, deltas);
+    const kindNotes = kindShift(g, cmd, deltas, refused && !cmd.force);
     const r1 = applyDeltas(g, deltas);
     const drift = actionDrift(g, cmd, refused && !cmd.force);
     const r2 = applyDeltas(g, drift.deltas);
     const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
     applyCond(g, cmd.cond, refused && !cmd.force);
-    const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + (drift.notes.length ? ` · ${drift.notes.join(', ')}` : '') });
+    const entry = newEntry(g, { kind: 'act', action: ko(cmd, 'name'), actionAi: cmd.name, result: refused ? 'refused' : crit ? 'crit' : 'ok', changes: describeChanges(g, changes) + ([...kindNotes, ...drift.notes].length ? ` · ${[...kindNotes, ...drift.notes].join(', ')}` : '') });
     const newDay = advanceTime(g, refused ? Math.ceil(cost / 2) : cost);
     await narrate(g, ch, entry, actionHeader(g, entry, cmd, score), eventHint(g, events));
     addEvents(g, entry, events);
@@ -2177,6 +2220,7 @@ async function doFree() {
     if (g.stamina < fcost) { toastr.info(`${ch.name}이(가) 너무 지쳤어요. 하루 마치기를 눌러 쉬게 해 주세요.`, '10일 챌린지'); return; }
     const en = g.lang === 'en';
     // 버튼처럼 성공·거절·대성공은 확장이 먼저 굴린다 (지금 수치 전체 분위기 기준). AI는 그 결과에 맞춰 쓰고, 어떤 수치가 움직일지만 고른다.
+    await ensureTraits(g, ch);
     busy = true; render();
     let cls = { cmd: null, intensity: 1 };
     try { cls = await classifyFree(g, ch, text); } catch (err) { console.warn('[10일 챌린지] 직접 입력 분류 실패 — 일반 판정', err); }
@@ -2223,11 +2267,12 @@ async function doFree() {
         const gt = takeGist(body);
         entry.text = stripStatusTail(stripLeadTitle(gt.text)); entry.gist = gt.gist; setOutfit(g, gt.outfit);
         if (!entry.text) throw new Error('AI가 빈 답을 줬어요');
+        const kindNotes = cls.cmd ? kindShift(g, cls.cmd, clean, result === 'refused') : [];
         const r1 = applyDeltas(g, clean);
         const drift = actionDrift(g, cls.cmd, result === 'refused');
         const r2 = applyDeltas(g, drift.deltas);
         const changes = mergeChanges(r1.changes, r2.changes), events = [...r1.events, ...r2.events];
-        entry.changes = (describeChanges(g, changes) || '변화 없음') + (drift.notes.length ? ` · ${drift.notes.join(', ')}` : '');
+        entry.changes = (describeChanges(g, changes) || '변화 없음') + ([...kindNotes, ...drift.notes].length ? ` · ${[...kindNotes, ...drift.notes].join(', ')}` : '');
         addEvents(g, entry, events);
         drafts.free = '';
     } catch (err) {
