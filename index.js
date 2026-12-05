@@ -48,7 +48,7 @@ function inToolRow(c) { return !!toolOf(c) || TOOL_UNDO.includes(c.name); }
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
-const HEART_WALL = 70; // 이 호감부터는 아이템 없이 잘 안 오름
+const HEART_WALL = 60; // 이 호감부터는 아이템 없이 잘 안 오름
 const GOOD_AFF = 93; // 굿 엔딩에 필요한 호감 (감금 모드)
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
@@ -1822,7 +1822,7 @@ function renderSetup(ch, g) {
     <option value="confine" ${o.mode === 'confine' ? 'selected' : ''}>기본: 감금 10일 — 어떻게든 방에 붙잡아 두기</option>
     <option value="free" ${o.mode === 'free' ? 'selected' : ''}>자유 육성 — 관계 쌓기 (30일)</option>
   </select>
-  ${o.mode === 'confine' ? `<p class="tdc-dim">캐릭터가 잠긴 방에서 깨어나요. 10일 동안 붙잡아 두면 끝까지 가요. ${ESCAPE_FROM_DAY}일째부터는 탈출 의지가 방 보안보다 높으면 틈을 봐서 탈출을 시도하고, 탈출에 성공하면 무조건 배드 엔딩이에요. 방 보안은 매일 떨어져요.</p>` : ''}
+  ${o.mode === 'confine' ? `<p class="tdc-dim">캐릭터가 잠긴 방에서 깨어나요. 10일 동안 붙잡아 두면 끝까지 가요. ${ESCAPE_FROM_DAY}일째부터는 탈출 의지가 방 보안보다 높으면 틈을 봐서 탈출을 시도해요. 처음 빠져나가면 겨우 붙잡지만, 두 번째로 빠져나가면 배드 엔딩이에요. 방 보안은 매일 떨어져요.</p>` : ''}
   <label>내 페르소나</label>
   ${personaSelect(personaCur)}
   <label>쓸 AI 연결</label>
@@ -1987,7 +1987,7 @@ function renderGame(g, ch) {
 <div class="tdc-body">
   <div class="tdc-side">
     <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 30 + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
-    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 탈출하면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}</div>`; })() : ''}
+    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
     ${talents.length ? `<div class="tdc-tal">${talents.map((t) => `<span title="${esc(ko(t, 'desc'))}">${esc(ko(t, 'name'))}</span>`).join('')}</div>` : ''}
@@ -2316,6 +2316,20 @@ async function maybeEscape(g, ch, resting = false) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     const success = Math.random() < escapeSuccess(g);
     const p = personaOf(g);
+    // 2단계 탈출: 처음 빠져나가면 문밖에서 붙잡힘 (경고). 그 뒤에 또 성공하면 진짜 탈출
+    if (success && !g.escapeNear) {
+        g.escapeNear = true;
+        const deltas = { [e.guard]: -25 };
+        if ('wariness' in g.values) deltas.wariness = 10;
+        if ('fear' in g.values) deltas.fear = 5;
+        const { changes, events } = applyDeltas(g, deltas);
+        const entry = newEntry(g, { kind: 'act', action: '탈출 — 문밖에서 겨우 붙잡음 (다음엔 못 막아요)', actionAi: 'Escape (got out, barely caught)', changes: describeChanges(g, changes) + ' · 자물쇠가 망가짐' });
+        await narrate(g, ch, entry, `[Event] ${ch.name} breaks out of the room — the lock gives way — and actually gets outside, but ${p.name} catches them at the last moment and drags them back in. It was very close. Write the breakout and the capture, shaped by ${ch.name}'s personality and current stat levels.\n[Time] ${timeLabel(g, entry.day, entry.slot)}`, eventHint(g, events));
+        addEvents(g, entry, events);
+        toastr.warning(`${ch.name}이(가) 방을 빠져나갔다가 겨우 붙잡혔어요. 한 번 더 빠져나가면 끝이에요.`, '10일 챌린지');
+        persist(g); render();
+        return false;
+    }
     if (success) {
         g.ended = true;
         const entry = newEntry(g, { kind: 'act', action: '탈출 — 게임 오버', actionAi: 'Escape (game over)' });
