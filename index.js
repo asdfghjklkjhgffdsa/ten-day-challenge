@@ -38,6 +38,7 @@ const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함
 const CMD_CAT = {
     'Check the locks': 'control', 'Intimidate': 'control', '"No one is coming"': 'control', 'Stand guard at the door': 'control', 'Keep watch all night': 'control',
     'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control',
+    'Slam the wall': 'control', 'Grab by the collar': 'control', 'Slap them': 'control', 'Hit them': 'control',
     'Wash them': 'care', 'Tell them to wash up': 'care', 'Give them a change of clothes': 'care', 'Bring a meal': 'care', 'Tend to their wounds': 'care',
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
@@ -51,7 +52,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 7; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 8; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -578,6 +579,11 @@ function confineTemplate(ch) {
         ['Search the room', '방 뒤지기', 'Search the room and take away anything that could help an escape', '탈출에 쓸 만한 물건을 찾아 치운다', 10, {}, { security: 12, escape: -4, wariness: 4, affection: -3 }, { wariness: 1 }, true],
         ['Silent treatment', '말 안 하기', 'Come in, do what needs doing and leave without a word', '들어와서 할 일만 하고 아무 말 없이 나간다', 5, {}, { resignation: 4, fear: 3, affection: -2, wariness: 2 }, { resignation: 0.5 }, true],
         ['Tie their hands', '손 묶어두기', 'Bind their hands so they cannot work at the lock', '자물쇠를 만지지 못하게 손을 묶어둔다', 10, {}, { escape: -9, security: 10, fear: 7, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true, { bound: true }],
+        // ── 위협·폭력: 호감↓ 공포↑ (거절 없이 일어남) ──
+        ['Slam the wall', '벽 치며 위협하기', 'Slam a fist into the wall right beside them', '바로 옆 벽을 주먹으로 내리친다', 5, {}, { fear: 7, escape: -3, wariness: 4, affection: -3 }, { fear: 1 }, true],
+        ['Grab by the collar', '멱살 잡기', 'Grab them by the collar and pull them close', '멱살을 잡아 끌어당긴다', 10, {}, { fear: 9, escape: -5, wariness: 6, affection: -6 }, { fear: 1, resignation: 0.5 }, true],
+        ['Slap them', '뺨 때리기', 'Slap them across the face', '뺨을 때린다', 10, {}, { fear: 12, escape: -6, wariness: 8, affection: -9, resignation: 3 }, { fear: 1, resignation: 0.5 }, true],
+        ['Hit them', '때리기', 'Hit them hard', '세게 때린다', 15, {}, { fear: 18, escape: -9, wariness: 10, affection: -14, resignation: 4 }, { fear: 1.5, resignation: 0.5 }, true],
         ['Untie their hands', '손 풀어주기', 'Untie the binding on their hands', '묶어둔 손을 풀어준다', 5, {}, { wariness: -4, fear: -3, affection: 3, escape: 3, security: -8 }, {}, true, { bound: false }],
         // ── 돌보기: 씻기·옷 ──
         ['Tell them to wash up', '씻으라고 하기', 'Bring towels and tell them to go wash up', '수건을 건네고 씻고 오라고 한다', 5, {}, { resignation: 2, wariness: -1, fear: -1 }, { resignation: 1, wariness: -0.5 }, false, { clean: 'self' }],
