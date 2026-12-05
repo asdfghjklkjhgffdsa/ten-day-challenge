@@ -1712,6 +1712,7 @@ function open() {
             // 한글 조합 중 Enter는 무시 (마지막 글자 잘림·중복 전송 방지)
             if (e.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'tdc-free') { e.preventDefault(); doFree(); }
+            if (e.key === 'Enter' && e.target.id === 'tdc-admin-code') { e.preventDefault(); enterKey(); }
         });
     }
     // 열 때마다 서버에서 새로 읽기 (다른 기기에서 진행했을 수 있음).
@@ -1807,12 +1808,17 @@ function adminBox() {
 
 // [😎] 칸: 맞는 코드면 폭력·스킨십 버튼이 열리고(한 번 넣으면 저장), 관리자 코드면 관리자 모드
 function keyBox() {
-    return `<div class="tdc-row tdc-key"><span>[😎]${store().spicy ? ' ✓' : ''}</span><input id="tdc-admin-code" type="password" placeholder="소문자 띄어쓰기 없음" value="${esc(drafts.admin)}" ${busy ? 'disabled' : ''}><button class="tdc-btn" data-a="key" ${busy ? 'disabled' : ''}>확인</button></div>`;
+    const m = store();
+    if (m.spicy && !m.spicyKey) m.spicyKey = true; // 예전 저장값
+    const tail = m.spicyKey
+        ? `<label class="tdc-check" title="폭력·스킨십 버튼 켜기/끄기"><input type="checkbox" data-a="spicy-toggle" ${m.spicy ? 'checked' : ''} ${busy ? 'disabled' : ''}></label>`
+        : `<button class="tdc-btn" data-a="key" ${busy ? 'disabled' : ''}>확인</button>`;
+    return `<div class="tdc-row tdc-key"><span>😎</span><input id="tdc-admin-code" type="password" placeholder="소문자띄어쓰기없음" value="${esc(drafts.admin)}" ${busy ? 'disabled' : ''}>${tail}</div>`;
 }
 async function enterKey() {
     const m = store();
     const h = await sha256(drafts.admin.trim());
-    if (h === SPICY_HASH) { m.spicy = true; drafts.admin = ''; save(); toastr.success('열렸어요', '10일 챌린지'); render(); return; }
+    if (h === SPICY_HASH) { m.spicy = true; m.spicyKey = true; drafts.admin = ''; save(); toastr.success('열렸어요', '10일 챌린지'); render(); return; }
     if (h === ADMIN_HASH && !m.admin) { adminOn(); return; }
     toastr.error('코드가 틀렸어요', '10일 챌린지');
 }
@@ -2052,7 +2058,6 @@ function renderSetup(ch, g) {
   ${ctxSelect()}
   <label>프리셋 프롬프트 글</label>
   ${presetSelect()}
-  ${cmdEditor(ch, g)}
   ${keyBox()}
   ${g && !g.ended ? '' : `<div class="tdc-row">
     <button class="tdc-btn tdc-primary" data-a="${g ? 'restart' : 'basic'}" ${busy ? 'disabled' : ''}>${busy ? '준비 중…' : '처음부터 시작'}</button>
@@ -2060,6 +2065,7 @@ function renderSetup(ch, g) {
   <p class="tdc-dim">판은 캐릭터마다 따로 저장돼요. 실리 채팅은 건드리지 않아요.</p>
   <div class="tdc-row tdc-danger-zone"><button class="tdc-btn danger" data-a="resetall" ${busy ? 'disabled' : ''}>전체 초기화</button><span class="tdc-dim">모든 캐릭터의 진행, 소지금·포인트·물건을 지워요 (소지금은 ${won(START_MONEY)}으로)</span></div>
   ${adminBox()}
+  ${cmdEditor(ch, g)}
 </div>`;
 }
 
@@ -2318,6 +2324,7 @@ async function onClick(e) {
         case 'cmdjson-apply': applyCmdJson(ch, g); break;
         case 'fav': toggleFav(btn.dataset.kind === 'persona' ? 'persona' : 'char', btn.dataset.k); render(); break;
         case 'key': await enterKey(); break;
+        case 'spicy-toggle': { const m = store(); if (m.spicyKey) { m.spicy = !m.spicy; save(); render(); } break; }
         case 'adult': { const m = store(); m.adult ||= {}; if (m.adult[ch.avatar]) delete m.adult[ch.avatar]; else { m.adult[ch.avatar] = true; m.options.mode = 'confine'; } drafts.cmdJson = null; save(); render(); break; }
         case 'admin-off': adminOff(); break;
         case 'basic': await doSetup(ch); break;
