@@ -1825,11 +1825,23 @@ function upgradeBoard(g, ch) {
     persist(g);
 }
 
+// 묶기/풀기 같은 짝 버튼은 지금 상태에 맞는 쪽만 보여줌
+const TOGGLE_CMDS = {
+    'Tie their hands': (c) => !c.bound, 'Untie their hands': (c) => c.bound,
+    'Tie them up completely': (c) => !c.full, 'Untie their legs': (c) => c.full,
+    'Gag them': (c) => !c.gag, 'Remove the gag': (c) => c.gag,
+};
+function cmdShown(g, c) {
+    const f = TOGGLE_CMDS[c.name];
+    return !f || g.board.mode !== 'confine' || !!f(condOf(g));
+}
+
 function renderGame(g, ch) {
     upgradeBoard(g, ch);
     const b = g.board;
     const talents = allTalents(g);
     const cmdItems = b.commands.map((c, i) => {
+        if (!cmdShown(g, c)) return null;
         const locked = Object.entries(c.require || {}).filter(([id, min]) => (g.values[id] ?? 0) < min);
         const lockTxt = locked.map(([id, min]) => `${statKoName(b, id)} ${min}`).join(', ');
         const cost = costOf(g, c);
@@ -1848,7 +1860,7 @@ function renderGame(g, ch) {
     });
     // 종류별로 묶어서: 상호작용 → 통제 → 스킨십
     const cmds = CATS.map(([k, label]) => {
-        const list = cmdItems.filter((x) => x.cat === k);
+        const list = cmdItems.filter((x) => x && x.cat === k);
         return list.length ? `<div class="tdc-cat">${label}</div>${list.map((x) => x.html).join('')}` : '';
     }).join('');
     const log = g.log.slice(-30).map((e, idx, arr) => {
