@@ -44,7 +44,9 @@ const CMD_CAT = {
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
-const PACE = 0.55; // 명령 효과 전체 배율 (10일 밸런스)
+const HEART_WALL = 70; // 이 호감부터는 아이템 없이 잘 안 오름
+const GOOD_AFF = 90; // 굿 엔딩에 필요한 호감 (감금 모드)
+const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
 const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
@@ -66,14 +68,17 @@ const SHOP = [
     { id: 'book', kind: 'gift', price: 1500, name: 'A book to pass the time', name_ko: '책', desc_ko: '체념↑ 호감↑', effects: { affection: 3, resignation: 3, comfort: 3 } },
     { id: 'clothes', kind: 'gift', price: 2500, name: 'New clothes', name_ko: '새 옷', desc_ko: '호감↑', effects: { affection: 6, comfort: 3 } },
     { id: 'accessory', kind: 'gift', price: 3000, name: 'Accessory', name_ko: '액세서리', desc_ko: '호감↑↑', effects: { affection: 8, trust: 2 } },
+    { id: 'feast', kind: 'gift', price: 1500, name: 'A special home-cooked meal', name_ko: '특식', desc_ko: '배고픔 0 · 호감↑ 공포↓ 경계↓', effects: { affection: 5, fear: -3, wariness: -3, comfort: 3 }, cond: { feed: true } },
+    { id: 'bath', kind: 'gift', price: 1500, name: 'A nice bath set', name_ko: '목욕용품 세트', desc_ko: '깨끗하게 씻김 · 호감↑ 경계↓', effects: { affection: 4, wariness: -4, stress: -3 }, cond: { clean: 'full' } },
     { id: 'kappa', kind: 'potion', price: 1000, name: 'Stamina potion', name_ko: '체력 물약', desc_ko: '캐릭터 체력 +50' },
     { id: 'observe', kind: 'perk', price: 10000, name: 'Clue sight', name_ko: '단서 보기', desc_ko: '버튼마다 거절·대성공 확률과 수치가 얼마나 오를지(예: 호감+2~4) 보여요. 직접 행동의 거절 확률, 탈출 확률(시도·성공)도 숫자로 보여요' },
     { id: 'heavylock', kind: 'perk', price: 5000, name: 'Heavy lock', name_ko: '튼튼한 자물쇠', desc_ko: '감금 모드: 방 보안이 하루에 절반만 떨어져요' },
+    { id: 'bed', kind: 'perk', price: 6000, name: 'Comfortable bed', name_ko: '푹신한 침대', desc_ko: '감금 모드: 밤마다 공포·경계 −3, 호감 +2' },
     { id: 'cctv', kind: 'perk', price: 12000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
 ];
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
 // 영구 물품(perk)은 효과가 코드에 묶여 있어서 아는 것(단서 보기·자물쇠·카메라)만 쓸 수 있음
-const PERK_IDS = ['observe', 'heavylock', 'cctv'];
+const PERK_IDS = ['observe', 'heavylock', 'cctv', 'bed'];
 function normShop(arr) {
     const out = [], seen = new Set();
     for (const x of Array.isArray(arr) ? arr : []) {
@@ -92,6 +97,7 @@ function normShop(arr) {
             for (const [k, v] of Object.entries(x.effects && typeof x.effects === 'object' ? x.effects : {})) if (Number.isFinite(+v)) eff[String(k)] = clamp(Math.round(+v), -30, 30);
             if (!Object.keys(eff).length) continue;
             it.effects = eff;
+            const nc = normCond(x.cond); if (nc.cond) it.cond = nc.cond; // 먹이기·씻기기 같은 상태 변화
         }
         if (kind === 'potion') it.amount = clamp(Math.round(+x.amount || 50), 1, 100);
         seen.add(id); out.push(it);
@@ -997,10 +1003,13 @@ function kindShift(g, cmd, deltas, refused) {
     if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
     // 체념할수록 다정함에 기대게 됨: 체념 30 → ×1.2, 60 → ×1.4, 90 → ×1.6
     if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
-    for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.max(1, Math.round(deltas[id] * k));
+    // 마음의 벽: 감금 모드에서 호감 70부터는 평범한 행동으로 잘 안 오름 (선물·아이템은 예외)
+    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.25; notes.push('마음의 벽'); }
+    // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
+    for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.floor(deltas[id] * k + Math.random());
     if (g.board.mode === 'confine' && deltas.affection > 0) {
         const c = condOf(g);
-        if (c.hunger < 20 && c.dirt < 20) { deltas.affection += 1; notes.push('보살핌 받는 느낌'); }
+        if (c.hunger < 20 && c.dirt < 20 && !g.caredToday) { deltas.affection += 2; g.caredToday = true; notes.push('보살핌 받는 느낌'); } // 하루 한 번
     }
     g.kindToday = true;
     return notes;
@@ -1058,7 +1067,8 @@ function nightDrift(g) {
         if (val(g, 'fear') >= 70) { addD(d, 'escape', -3); notes.push('너무 무서워 엄두를 못 냄'); }
         else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50 && val(g, 'affection') < 30 && val(g, 'wariness') >= 60) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
         // 정이 들수록 떠나고 싶은 마음이 줄어듦: 호감 30+ → -2, 50+ → -4
-        if (val(g, 'affection') >= 50) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
+        if (val(g, 'affection') >= 70) { addD(d, 'escape', -7); notes.push('떠나기 싫어짐'); }
+        else if (val(g, 'affection') >= 50) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
         else if (val(g, 'affection') >= 30) addD(d, 'escape', -2);
         // 안 때리고 챙겨준 날은 마음이 조금 누그러짐
         if (g.kindToday && !beaten) { addD(d, 'escape', -2); if (fed) addD(d, 'wariness', -1); }
@@ -1071,13 +1081,14 @@ function nightDrift(g) {
         if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
         if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
+        if (owns('bed')) { addD(d, 'fear', -3); addD(d, 'wariness', -3); addD(d, 'affection', 2); notes.push('푹신한 침대에서 잠'); }
     } else {
         addD(d, 'stress', -5);
         if (val(g, 'stress') >= 60) { addD(d, 'comfort', -2); notes.push('스트레스가 쌓여 날카로움'); }
         if (val(g, 'affection') >= 50 && val(g, 'comfort') >= 40) { addD(d, 'trust', 1); notes.push('함께 있는 게 익숙해짐'); }
     }
     if (!g.kindToday && val(g, 'affection') > 10) { addD(d, 'affection', -1); notes.push('하루 종일 다정함이 없었음'); }
-    g.violence = 0; g.used = {}; g.kindToday = false;
+    g.violence = 0; g.used = {}; g.kindToday = false; g.caredToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
     damp(g, d);
     return { deltas: d, notes };
@@ -1123,7 +1134,7 @@ function commandOdds(g, cmd) {
     for (const [id, min] of Object.entries(cmd.require || {})) shortfall += Math.max(0, min - (g.values[id] ?? 0));
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     const moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
-    const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd);
+    const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
     const mult = clamp(1 + score / 100, 0.6, 1.5);
     return { score, refuse, crit, mult };
@@ -1168,8 +1179,9 @@ function rollCommand(g, cmd) {
         for (const s of g.board.stats) {
             if (s.id === g.board.escape?.guard) continue;
             if (s.id === g.board.escape?.stat) continue; // 거절했다고 탈출 의지가 오르진 않음
-            if (negIds.has(s.id)) deltas[s.id] = Math.round(rand(1, 4) * bad);
-            else if (cmd.effects[s.id] > 0) deltas[s.id] = -Math.round(rand(1, 4) * bad);
+            // 거절의 뒤끝은 작게 (초반에 거절 → 경계↑ → 또 거절로 빠지는 악순환 방지)
+            if (negIds.has(s.id)) deltas[s.id] = Math.round(rand(0.5, 2) * bad);
+            else if (cmd.effects[s.id] > 0) deltas[s.id] = -Math.round(rand(0, 2) * bad);
         }
     } else {
         for (const [id, base] of Object.entries(cmd.effects)) {
@@ -2423,7 +2435,7 @@ function grantReward(g, entry, grade) {
 function endingGrade(g) {
     const v = (id) => g.values[id] ?? 0;
     if (g.board.mode === 'confine') {
-        if (v('affection') >= 80 && v('escape') <= 25 && v('wariness') <= 25) return 'good'; // 스스로 남고 싶어함
+        if (v('affection') >= GOOD_AFF && v('escape') <= 30 && v('wariness') <= 30) return 'good'; // 스스로 남고 싶어함
         if (v('affection') >= 45 || v('resignation') >= 70) return 'normal'; // 정이 들었거나 체념함
         return 'bad';
     }
@@ -2526,7 +2538,7 @@ async function useItem(g, ch, id) {
     const react = {};
     if ('affection' in g.values) react.affection = 1;
     if ('wariness' in g.values) react.wariness = -1;
-    const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: `The player gives ${ch.name} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false, item: true };
+    const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: `The player gives ${ch.name} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false, item: true, ...(it.cond ? { cond: it.cond } : {}) };
     if (g.stamina < costOf(g, cmd)) { toastr.info(`${ch.name}이(가) 너무 지쳤어요. 하루 마치기를 눌러 쉬게 해 주세요.`, '10일 챌린지'); return; }
     m.inv[id]--; save();
     await runCommand(g, ch, cmd);
@@ -2552,7 +2564,7 @@ function renderShop() {
 </div>`;
 }
 
-const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "perk"(영구 — observe·heavylock·cctv만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · amount: 물약 회복량';
+const SHOP_FIELDS_HELP = 'id: 겹치지 않는 영어 이름 · kind: "gift"(선물) / "potion"(체력 물약) / "perk"(영구 — observe·heavylock·cctv·bed만) · price: 가격(원) · name: AI에 보내는 이름(영어 권장) · name_ko: 보이는 이름 · desc_ko: 설명 · effects: 선물 효과 {"수치": 변화량} (판에 있는 수치에만 적용) · cond: 선물이 바꾸는 상태 {"feed": true} 먹임 / {"clean": "full"} 씻김 · amount: 물약 회복량';
 
 function shopEditor() {
     const custom = Array.isArray(store().shopCustom) && normShop(store().shopCustom).length;
