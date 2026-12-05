@@ -37,13 +37,14 @@ const WON_PER_POINT = 100;
 const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
     'Check the locks': 'control', 'Intimidate': 'control', '"No one is coming"': 'control', 'Stand guard at the door': 'control', 'Keep watch all night': 'control',
-    'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control',
+    'Search the room': 'control', 'Silent treatment': 'control', 'Tie their hands': 'control', 'Untie their hands': 'control', 'Tie them up completely': 'control', 'Untie their legs': 'control', 'Gag them': 'control', 'Remove the gag': 'control',
+    'Brush their hair': 'care', 'Bring a blanket': 'care', 'Bring a snack': 'care', 'Tidy up the room': 'care', 'Rub their sore wrists': 'care', 'Ask if they need anything': 'care',
     'Slam the wall': 'control', 'Grab by the collar': 'control', 'Slap them': 'control', 'Hit them': 'control',
     'Wash them': 'care', 'Tell them to wash up': 'care', 'Give them a change of clothes': 'care', 'Bring a meal': 'care', 'Tend to their wounds': 'care',
     'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
-const PACE = 0.55; // 명령 효과 전체 배율 (10일 밸런스)
+const PACE = 0.65; // 명령 효과 전체 배율 (10일 밸런스)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
 const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
@@ -53,7 +54,7 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function costOf(g, cmd) { return Math.round((cmd.cost + extraCost(reactScore(g, cmd))) * hungerMult(g)); }
 function freeCost(g) { return Math.round((FREE_COST + extraCost(commandOdds(g, { react: {}, require: {}, force: false }).score)) * hungerMult(g)); } // 기본 10 + 관계에 따라 0~5 (확장이 알아서 깎음)
-const CMD_VER = 9; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
+const CMD_VER = 10; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
 const ADMIN_CODE = '1234567890'; // 테스트용 관리자 모드 코드
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -585,11 +586,21 @@ function confineTemplate(ch) {
         ['Grab by the collar', '멱살 잡기', 'Grab them by the collar and pull them close', '멱살을 잡아 끌어당긴다', 10, {}, { fear: 9, escape: -5, wariness: 6, affection: -6, resignation: 2 }, { fear: 1, resignation: 0.5 }, true],
         ['Slap them', '뺨 때리기', 'Slap them across the face', '뺨을 때린다', 10, {}, { fear: 12, escape: -6, wariness: 8, affection: -9, resignation: 3 }, { fear: 1, resignation: 0.5 }, true],
         ['Hit them', '때리기', 'Hit them hard', '세게 때린다', 15, {}, { fear: 18, escape: -9, wariness: 10, affection: -14, resignation: 4 }, { fear: 1.5, resignation: 0.5 }, true],
-        ['Untie their hands', '손 풀어주기', 'Untie the binding on their hands', '묶어둔 손을 풀어준다', 5, {}, { wariness: -4, fear: -3, affection: 3, escape: 3, security: -8 }, {}, true, { bound: false }],
+        ['Untie their hands', '손 풀어주기', 'Untie the binding on their hands', '묶어둔 손을 풀어준다', 5, {}, { wariness: -4, fear: -3, affection: 3, escape: 3, security: -8 }, {}, true, { bound: false, full: false }],
+        ['Tie them up completely', '완전 결박하기', 'Tie their wrists and ankles so they can barely move', '손목과 발목을 묶어 거의 움직이지 못하게 한다', 15, {}, { escape: -14, security: 15, fear: 10, wariness: 8, affection: -8, resignation: 2 }, { fear: 1, resignation: 0.5 }, true, { bound: true, full: true }],
+        ['Untie their legs', '다리는 풀어주기', 'Loosen the ropes on their ankles, leaving only the hands tied', '발목 밧줄은 풀고 손만 묶어 둔다', 5, {}, { wariness: -2, fear: -2, affection: 2, escape: 2, security: -5 }, {}, true, { full: false }],
+        ['Gag them', '재갈 물리기', 'Gag them so they cannot call for help', '소리치지 못하게 재갈을 물린다', 10, {}, { escape: -6, security: 8, fear: 7, wariness: 6, affection: -6, resignation: 1 }, { fear: 1 }, true, { gag: true }],
+        ['Remove the gag', '재갈 풀어주기', 'Take the gag out', '재갈을 풀어준다', 5, {}, { wariness: -3, fear: -2, affection: 2, escape: 1 }, {}, true, { gag: false }],
         // ── 돌보기: 씻기·옷 ──
         ['Tell them to wash up', '씻으라고 하기', 'Bring towels and tell them to go wash up', '수건을 건네고 씻고 오라고 한다', 5, {}, { resignation: 2, wariness: -1, fear: -1 }, { resignation: 1, wariness: -0.5 }, false, { clean: 'self' }],
         ['Wash them', '씻겨주기', 'Help them wash up with warm water and a towel', '따뜻한 물과 수건으로 씻겨준다', 15, { affection: 20 }, { affection: 4, wariness: -3, fear: -2, resignation: 2 }, { affection: 1.5, wariness: -1.5, fear: -0.5 }, false, { clean: 'full' }],
         ['Give them a change of clothes', '갈아입을 옷 주기', 'Bring clean clothes for them to change into', '깨끗한 갈아입을 옷을 가져다준다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -0.5, affection: 0.5 }, false, { clothes: true }],
+        ['Ask if they need anything', '필요한 거 묻기', 'Ask if there is anything they need', '필요한 게 있는지 묻는다', 5, {}, { wariness: -2, affection: 2, fear: -1 }, { wariness: -0.5, affection: 0.5 }],
+        ['Bring a snack', '간식 가져다주기', 'Bring a little something to eat between meals', '끼니 사이에 먹을 것을 조금 가져다준다', 5, {}, { affection: 2, wariness: -1, fear: -1 }, { affection: 0.5, wariness: -0.5 }, false, { snack: true }],
+        ['Bring a blanket', '담요 가져다주기', 'Bring a warm blanket and drape it over them', '따뜻한 담요를 가져다 덮어준다', 5, {}, { fear: -3, wariness: -2, affection: 2 }, { wariness: -0.5, fear: -0.5 }],
+        ['Tidy up the room', '방 치워주기', 'Clean up the room and change the bedding', '방을 치우고 이부자리를 갈아준다', 10, {}, { wariness: -2, resignation: 2, affection: 1 }, { resignation: 0.5 }, true, { tidy: true }],
+        ['Rub their sore wrists', '손목 주물러주기', 'Rub the red marks the rope left on their wrists', '밧줄 자국이 남은 손목을 주물러준다', 10, { affection: 10 }, { affection: 4, fear: -3, wariness: -3 }, { affection: 1, wariness: -1 }],
+        ['Brush their hair', '머리 빗어주기', 'Gently brush and tidy their hair', '헝클어진 머리를 살살 빗어준다', 10, { affection: 20 }, { affection: 4, fear: -2, resignation: 2, wariness: -2 }, { affection: 1, wariness: -1 }],
         ['Eat together', '같이 밥 먹기', 'Sit down and share a meal with them', '같이 앉아서 밥을 먹는다', 10, { affection: 15 }, { wariness: -5, fear: -2, affection: 5, resignation: 2 }, { affection: 1, wariness: -1 }, false, { feed: true }],
         ['Play a game together', '같이 게임하기', 'Play cards or a board game together', '카드나 보드게임을 같이 한다', 10, { affection: 20 }, { affection: 5, wariness: -3, escape: -2, resignation: 2 }, { affection: 1, wariness: -0.5 }],
         // ── 스킨십 (호감 조건) ──
@@ -696,6 +707,10 @@ function normCond(c) {
     if (!c || typeof c !== 'object') return {};
     const o = {};
     if (typeof c.bound === 'boolean') o.bound = c.bound;
+    if (typeof c.full === 'boolean') o.full = c.full;
+    if (typeof c.gag === 'boolean') o.gag = c.gag;
+    if (c.snack === true) o.snack = true;
+    if (c.tidy === true) o.tidy = true;
     if (c.clean === 'self' || c.clean === 'full') o.clean = c.clean;
     if (c.clothes === true) o.clothes = true;
     if (c.feed === true) o.feed = true;
@@ -853,6 +868,8 @@ function condBlock(g) {
     return [
         `- ${name}'s energy: ${g.stamina}/${g.maxStamina} (${energyLevel(g, true)})`,
         `- Wearing: ${c.outfit || '(not described yet — decide something fitting and keep it)'}`,
+        c.full ? `- Body: FULLY RESTRAINED — wrists AND ankles tied; ${name} can barely move at all, cannot walk, stand up, push away or fight back.` : '',
+        c.gag ? `- Mouth: GAGGED — ${name} cannot speak clearly; only muffled sounds. Their dialogue must be muffled noises, eyes and body language until the gag is removed.` : '',
         confine || c.bound ? `- Hands: ${c.bound ? `BOUND — ${name}'s wrists are tied together with rope. ${name} CANNOT grab, grip, push, hit, hold things or use either hand on their own; they can only strain against the rope, twist or move their bound wrists together. This stays true until the player unties them.` : 'free'}` : '',
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
@@ -864,21 +881,28 @@ function applyCond(g, cond, refused) {
     if (!cond) return;
     const c = condOf(g);
     if (typeof cond.bound === 'boolean' && (!refused || cond.bound === false)) c.bound = cond.bound;
+    if (typeof cond.full === 'boolean' && (!refused || cond.full === false)) c.full = cond.full;
+    if (c.full) c.bound = true;
+    if (!c.bound) c.full = false;
+    if (typeof cond.gag === 'boolean' && (!refused || cond.gag === false)) c.gag = cond.gag;
     if (refused) return;
     if (cond.clean) c.dirt = cond.clean === 'full' ? 0 : Math.min(c.dirt, 5);
     if (cond.feed) c.hunger = 0;
+    if (cond.snack) c.hunger = Math.max(0, c.hunger - 30);
+    if (cond.tidy) c.dirt = Math.max(0, c.dirt - 20);
     if (cond.clothes) { c.outfit = 'a clean change of clothes the player just brought (describe it)'; c.outfit_ko = '플레이어가 가져온 깨끗한 옷'; }
 }
 function condSide(g) {
     const c = condOf(g), confine = g.board.mode === 'confine';
     const rows = [
         ['옷', c.outfit_ko || c.outfit || '아직 모름'],
-        confine || c.bound ? ['손', c.bound ? '묶임' : '풀림'] : null,
+        confine || c.bound ? ['결박', c.full ? '완전 결박' : c.bound ? '손 묶임' : '없음'] : null,
+        c.gag ? ['입', '재갈'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
         g.board.temper || g.board.warmth ? ['성향', [confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
-    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${k === '손' && c.bound ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
+    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
 
 function applyDeltas(g, deltas) {
@@ -962,6 +986,13 @@ function kindShift(g, cmd, deltas, refused) {
     }
     if (!isKind(cmd) || refused) return notes;
     let k = WARMTHS[g.board.warmth]?.mult ?? 1;
+    // 묶인 채로 받는 스킨십은 거절은 못 해도 마음까지 열리진 않음
+    const rk2 = restraintK(g, cmd);
+    if (rk2 < 1) {
+        k *= rk2 <= 0.2 ? 0.4 : 0.6;
+        deltas.wariness = (deltas.wariness || 0) + (has(g, 'wariness') ? 2 : 0);
+        notes.push('묶인 채라 억지로 받아들임');
+    }
     if (has(g, 'wariness')) {
         if (val(g, 'wariness') >= 70) { k *= 0.6; notes.push('경계해서 잘 안 받아들임'); }
         else if (val(g, 'wariness') <= 30) k *= 1.2;
@@ -1026,10 +1057,12 @@ function nightDrift(g) {
         const c = condOf(g), fed = c.hunger < 50, clean = c.dirt < 45, beaten = (g.violence || 0) > 0;
         if (!beaten) { addD(d, 'fear', fed && clean ? -6 : -3); notes.push('공포가 조금 가라앉음'); }
         if (val(g, 'fear') >= 70) { addD(d, 'escape', -3); notes.push('너무 무서워 엄두를 못 냄'); }
-        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50 && val(g, 'affection') < 40) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
-        // 정이 들수록 떠나고 싶은 마음이 줄어듦: 호감 40+ → -2, 60+ → -4
-        if (val(g, 'affection') >= 60) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
-        else if (val(g, 'affection') >= 40) addD(d, 'escape', -2);
+        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50 && val(g, 'affection') < 30 && val(g, 'wariness') >= 60) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
+        // 정이 들수록 떠나고 싶은 마음이 줄어듦: 호감 30+ → -2, 50+ → -4
+        if (val(g, 'affection') >= 50) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
+        else if (val(g, 'affection') >= 30) addD(d, 'escape', -2);
+        // 안 때리고 챙겨준 날은 마음이 조금 누그러짐
+        if (g.kindToday && !beaten) { addD(d, 'escape', -2); if (fed) addD(d, 'wariness', -1); }
         if (g.board.temper === 'defiant' && beaten && val(g, 'resignation') < 50) { addD(d, 'escape', 2); notes.push('분해서 잠을 못 이룸'); }
         // 밤사이 공포 → 체념: 공포 50 → +1, 70 → +2, 90 → +3 (성향 배율)
         if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 30) / 20) * temperFearK(g)))); notes.push('공포가 체념으로'); }
@@ -1076,13 +1109,22 @@ function reactScore(g, cmd) {
 }
 
 // 거절·대성공 확률과 효과 배율
+// 결박 중 스킨십: 몸으로 밀어낼 수 없어서 거절이 줄어듦 (잠긴 것도 포함)
+// 손 묶임 -50% · 완전 결박 -80% · 키스는 결박과 상관없고 재갈일 때만 -50%
+function restraintK(g, cmd) {
+    const c = g.cond;
+    if (!c || g.board.mode !== 'confine' || !cmd?.name || catOf(cmd) !== 'touch') return 1;
+    if (cmd.name === 'Kiss') return c.gag ? 0.5 : 1;
+    return c.full ? 0.2 : c.bound ? 0.5 : 1;
+}
+
 function commandOdds(g, cmd) {
     const score = reactScore(g, cmd);
     let shortfall = 0;
     for (const [id, min] of Object.entries(cmd.require || {})) shortfall += Math.max(0, min - (g.values[id] ?? 0));
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     const moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
-    const refuse = 1 - (1 - lockRefuse) * (1 - moodRefuse);
+    const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd);
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
     const mult = clamp(1 + score / 100, 0.6, 1.5);
     return { score, refuse, crit, mult };
@@ -1126,7 +1168,8 @@ function rollCommand(g, cmd) {
         const bad = 1 + Math.max(0, -odds.score) / 50;
         for (const s of g.board.stats) {
             if (s.id === g.board.escape?.guard) continue;
-            if (negIds.has(s.id)) deltas[s.id] = Math.round(rand(2, 6) * bad);
+            if (s.id === g.board.escape?.stat) continue; // 거절했다고 탈출 의지가 오르진 않음
+            if (negIds.has(s.id)) deltas[s.id] = Math.round(rand(1, 4) * bad);
             else if (cmd.effects[s.id] > 0) deltas[s.id] = -Math.round(rand(1, 4) * bad);
         }
     } else {
@@ -2138,7 +2181,7 @@ function escapeChance(g, resting = false) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     if (will < 35) return 0;
     // 이제 하루에 행동을 여러 번 하므로 행동마다는 낮게, 밤(하루 마치기)에 높게
-    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4) * (g.cond?.bound ? 0.5 : 1), 0, resting ? 0.6 : 0.2);
+    return clamp(((will - sec) / 120) * (resting ? 1.5 : 0.4) * (g.cond?.full ? 0.2 : g.cond?.bound ? 0.5 : 1), 0, resting ? 0.6 : 0.2);
 }
 
 function escapeSuccess(g) {
