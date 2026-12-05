@@ -1077,7 +1077,7 @@ function temperShift(g, deltas) {
     const m = (id, k) => { if (deltas[id]) deltas[id] = Math.round(deltas[id] * k) || Math.sign(deltas[id]); };
     if (t === 'defiant') {
         m('fear', 0.5); m('resignation', 0.3);
-        if (deltas.escape) deltas.escape = Math.ceil(Math.abs(deltas.escape) * 0.6); // 오히려 나가고 싶어짐
+        if (deltas.escape) deltas.escape = 0; // 겁먹고 포기하진 않음 (대신 여러 번 맞으면 탈출 의지↑ · 밤에 분해서 +2)
         deltas.wariness = (deltas.wariness || 0) + 2;
     } else if (t === 'timid') { m('fear', 1.3); m('escape', 1.2); m('resignation', 1.3); }
     else if (t === 'stoic') { m('fear', 0.6); m('escape', 0.5); m('resignation', 0.7); }
@@ -1105,7 +1105,7 @@ function actionDrift(g, cmd, refused) {
         if (catOf(cmd) === 'touch' && !refused) {
             const c = condOf(g), f = famOf(g);
             // 비싼(진한) 스킨십일수록, 묶여서 피할 수 없을수록 빨리 익숙해짐. 익숙할수록 더 빨리 (100이면 2배)
-            const gain = Math.max(1, Math.round((cmd.cost / 2.5 + (c.bound ? 1 : 0)) * (1 + f / 100)));
+            const gain = Math.max(1, Math.round((cmd.cost / 6 + (c.bound ? 1 : 0)) * (1 + f / 100)));
             c.fam = clamp(f + gain, 0, 100); g.touchedToday = true;
             if (f < 40 && c.fam >= 40) notes.push('손길에 익숙해짐');
             if (f >= 50 && val(g, 'affection') < 40) { addD(d, 'resignation', 1); notes.push('마음보다 몸이 먼저 익숙해짐'); }
