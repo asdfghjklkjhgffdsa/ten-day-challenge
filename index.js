@@ -1038,8 +1038,8 @@ function actionDrift(g, cmd, refused) {
             if ((g.violence || 0) > 0) { addD(d, 'wariness', 1); notes.push('때린 날이라 의심'); }
         }
         if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
-        // 공포가 클수록 행동마다 체념으로 바뀜: 공포 70+ → +1, 85+ → +2, 95+ → +3 (성향 배율)
-        const f = val(g, 'fear'), conv = f >= 95 ? 3 : f >= 85 ? 2 : f >= 70 ? 1 : 0;
+        // 공포가 클수록 행동마다 체념으로 바뀜: 공포 80+ → +1, 95+ → +2 (성향 배율)
+        const f = val(g, 'fear'), conv = f >= 95 ? 2 : f >= 80 ? 1 : 0;
         if (conv) { addD(d, 'resignation', Math.max(1, Math.round(conv * temperFearK(g)))); if (conv >= 2) notes.push('겁에 질려 체념'); }
     } else {
         if (isKind(cmd) && !refused && val(g, 'stress') >= 60) { addD(d, 'comfort', 2); addD(d, 'stress', -2); notes.push('지쳐 있던 차에 위로'); }
@@ -1064,8 +1064,8 @@ function nightDrift(g) {
         // 안 때리고 챙겨준 날은 마음이 조금 누그러짐
         if (g.kindToday && !beaten) { addD(d, 'escape', -2); if (fed) addD(d, 'wariness', -1); }
         if (g.board.temper === 'defiant' && beaten && val(g, 'resignation') < 50) { addD(d, 'escape', 2); notes.push('분해서 잠을 못 이룸'); }
-        // 밤사이 공포 → 체념: 공포 50 → +1, 70 → +2, 90 → +3 (성향 배율)
-        if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 30) / 20) * temperFearK(g)))); notes.push('공포가 체념으로'); }
+        // 밤사이 공포 → 체념: 공포 50 → +1, 80 → +2, 100 → +2~3 (성향 배율)
+        if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 40) / 25) * temperFearK(g)))); notes.push('공포가 체념으로'); }
         // 체념이 쌓일수록 탈출 의지가 꺾임: 체념 20마다 -1
         if (val(g, 'resignation') >= 20) addD(d, 'escape', -Math.floor(val(g, 'resignation') / 20));
         if (val(g, 'affection') >= 30) addD(d, 'resignation', 1);
@@ -1144,9 +1144,9 @@ function expectRange(g, cmd, odds = commandOdds(g, cmd)) {
         const react = id === g.board.escape?.guard ? 1 : odds.mult;
         const one = (r) => {
             let d = base * (mult[id] ?? 1) * react * r;
-            if (id !== g.board.escape?.guard) d *= PACE; // 10일 동안 천천히 쌓이도록 전체 속도
+            if (id !== g.board.escape?.guard) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히)
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
-            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 200; // 공포 같은 것도 끝으로 갈수록 덜 오름
+            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             return Math.round(d) || Math.sign(base);
         };
         const a = one(0.7), b = one(1.3);
@@ -1178,9 +1178,9 @@ function rollCommand(g, cmd) {
             const react = id === g.board.escape?.guard ? 1 : odds.mult;
             let d = base * (mult[id] ?? 1) * react * rand(0.7, 1.3) * (crit ? 1.6 : 1);
             // 높을수록 잘 안 오름 (체감)
-            if (id !== g.board.escape?.guard) d *= PACE; // 10일 동안 천천히 쌓이도록 전체 속도
+            if (id !== g.board.escape?.guard) d *= PACE * (id === 'resignation' ? 0.7 : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히)
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
-            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 200; // 공포 같은 것도 끝으로 갈수록 덜 오름
+            else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
             deltas[id] = Math.round(d) || Math.sign(base);
         }
     }
