@@ -45,6 +45,11 @@ const CMD_CAT = {
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
 function inToolRow(c) { return !!toolOf(c) || TOOL_UNDO.includes(c.name); }
+// 고통 (감금 모드 상태값 0~100): 맞으면 쌓이고 밤마다 가라앉음. 높으면 공포·체념이 더 오름
+const PAIN_OF = { 'Slap them': 20, 'Hit them': 35, 'Tie them up completely': 5 };
+const PAIN_NIGHT = 15;
+function painOf(g) { return g.board.mode === 'confine' ? clamp(Math.round(condOf(g).pain || 0), 0, 100) : 0; }
+function painLevel(p) { return p < 10 ? '없음' : p < 30 ? '욱신거림' : p < 60 ? '아픔' : '극심함'; }
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
@@ -925,6 +930,7 @@ function condBlock(g) {
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
+        confine && painOf(g) >= 10 ? `- Pain: ${painOf(g)}/100 (${painOf(g) >= 60 ? 'in severe pain from being hit — it shows in how they move, breathe and speak' : painOf(g) >= 30 ? 'hurting from being hit; bruises and soreness' : 'a little sore'})` : '',
         confine ? `- Used to the player's touch: ${famOf(g)}/100${famOf(g) >= 40 ? ' (their body no longer flinches away from it as before, even if their heart has not caught up)' : ''}` : '',
         escapeSigns(g) ? `- ${name} is quietly getting ready to try escaping soon: show small signs of it in the scene (eyeing the lock or the window, testing the door when they think no one notices, memorising the player's routine) without actually attempting it yet.` : '',
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
@@ -953,10 +959,11 @@ function condSide(g) {
         c.gag ? ['입', '재갈'] : null,
         confine ? ['청결', dirtLevel(c.dirt, false)] : null,
         confine ? ['배고픔', hungerLevel(c.hunger, false)] : null,
+        confine ? ['고통', `${painLevel(painOf(g))} ${painOf(g)}`] : null,
         confine ? ['스킨십', `${famLevel(famOf(g))} ${famOf(g)}`] : null,
         g.board.temper || g.board.warmth ? ['성향', [confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
-    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
+    return `<div class="tdc-cond"><div class="tdc-cond-h">현재 상황</div>${rows.map(([k, v]) => `<div><span>${k}</span><b class="${(k === '결박' && c.bound) || k === '입' ? 'warn' : k === '청결' && c.dirt >= 45 ? 'warn' : k === '배고픔' && c.hunger >= 50 ? 'warn' : k === '고통' && (c.pain || 0) >= 30 ? 'warn' : ''}">${esc(v)}</b></div>`).join('')}</div>`;
 }
 
 function applyDeltas(g, deltas) {
@@ -1094,6 +1101,18 @@ function actionDrift(g, cmd, refused) {
     if (!cmd) return { deltas: d, notes };
     if (g.board.mode === 'confine') {
         g.fearMark = Math.max(g.fearMark || 0, val(g, 'fear'));
+        const hurt = PAIN_OF[cmd.name] ?? (cmd.pain || 0);
+        if (hurt > 0 && !refused) {
+            const c = condOf(g), p = painOf(g);
+            if (p >= 25) { addD(d, 'fear', 2); notes.push('아픈 데를 또 맞아 겁에 질림'); }
+            if (p >= 45 && !['defiant', 'stoic'].includes(g.board.temper)) { addD(d, 'resignation', 1); notes.push('아파서 저항할 힘이 없음'); }
+            c.pain = clamp(p + hurt, 0, 100);
+        }
+        if (cmd.name === 'Tend to their wounds' && !refused && painOf(g) > 0) {
+            const c = condOf(g);
+            if (c.pain >= 30) { addD(d, 'affection', 2); notes.push('아픈 데를 돌봐 줌'); }
+            c.pain = Math.max(0, c.pain - 40);
+        }
         if (isViolent(cmd)) {
             g.violence = (g.violence || 0) + 1;
             if (val(g, 'affection') >= 40) { addD(d, 'affection', -3); addD(d, 'resignation', 2); notes.push('믿었던 만큼 상처'); }
@@ -1147,6 +1166,12 @@ function nightDrift(g) {
         if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
         if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
+        if (painOf(g) >= 35) {
+            addD(d, 'affection', -1);
+            if (!['defiant', 'stoic'].includes(g.board.temper)) addD(d, 'resignation', 2);
+            notes.push('아파서 밤새 웅크림');
+        }
+        if (c.pain) c.pain = Math.max(0, c.pain - PAIN_NIGHT);
         if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
         g.touchedToday = false;
         if (owns('bed')) { addD(d, 'fear', -1); addD(d, 'wariness', -3); addD(d, 'affection', 2); notes.push('푹신한 침대에서 잠'); }
@@ -2304,7 +2329,7 @@ function escapeSuccess(g) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     const c = g.cond || {};
     const tied = c.full ? 0.25 : c.bound ? 0.6 : 1; // 묶여 있으면 나가도 멀리 못 감
-    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1);
+    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1) * (1 - painOf(g) / 200); // 아프면 멀리 못 감
 }
 
 // 탈출 판정 하루 전: 탈출 의지가 시도할 만큼 높으면 장면에 징후를 보여줌
