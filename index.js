@@ -996,6 +996,8 @@ function kindShift(g, cmd, deltas, refused) {
         else if (val(g, 'wariness') <= 30) k *= 1.2;
     }
     if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
+    // 체념할수록 다정함에 기대게 됨: 체념 30 → ×1.2, 60 → ×1.4, 90 → ×1.6
+    if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
     for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.max(1, Math.round(deltas[id] * k));
     if (g.board.mode === 'confine' && deltas.affection > 0) {
         const c = condOf(g);
