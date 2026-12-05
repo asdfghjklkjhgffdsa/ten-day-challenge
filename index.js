@@ -45,6 +45,9 @@ const CMD_CAT = {
 };
 function catOf(c) { return CATS.some(([k]) => k === c.cat) ? c.cat : (CMD_CAT[c.name] || 'talk'); }
 function inToolRow(c) { return !!toolOf(c) || TOOL_UNDO.includes(c.name); }
+const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
+// 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
+function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
 const HEART_WALL = 70; // 이 호감부터는 아이템 없이 잘 안 오름
 const GOOD_AFF = 93; // 굿 엔딩에 필요한 호감 (감금 모드)
 const PACE = 0.5; // 명령 효과 전체 배율 (10일 밸런스)
@@ -1043,7 +1046,13 @@ function kindShift(g, cmd, deltas, refused) {
         deltas.wariness = (deltas.wariness || 0) + (has(g, 'wariness') ? 2 : 0);
         notes.push('묶인 채라 억지로 받아들임');
     }
-    if (has(g, 'wariness')) {
+    // 겁주다 챙기기 통로: 크게 겁먹었던(공포 60+) 상대가 그날 안 때리고 다정하면, 경계를 넘어 매달리게 됨
+    const afterFear = g.board.mode === 'confine' && scaredOnce(g) && !(g.violence > 0);
+    if (afterFear) {
+        k *= 1.4;
+        if (val(g, 'affection') < 45) deltas.resignation = (deltas.resignation || 0) + 1; // 이 사람한테 기댈 수밖에 없음
+        notes.push('겁주던 사람의 다정함');
+    } else if (has(g, 'wariness')) {
         if (val(g, 'wariness') >= 70) { k *= 0.6; notes.push('경계해서 잘 안 받아들임'); }
         else if (val(g, 'wariness') <= 30) k *= 1.2;
     }
@@ -1083,6 +1092,7 @@ function actionDrift(g, cmd, refused) {
     const d = {}, notes = [];
     if (!cmd) return { deltas: d, notes };
     if (g.board.mode === 'confine') {
+        g.fearMark = Math.max(g.fearMark || 0, val(g, 'fear'));
         if (isViolent(cmd)) {
             g.violence = (g.violence || 0) + 1;
             if (val(g, 'affection') >= 40) { addD(d, 'affection', -3); addD(d, 'resignation', 2); notes.push('믿었던 만큼 상처'); }
@@ -1188,14 +1198,21 @@ function restraintK(g, cmd) {
 // 스킨십 익숙함 (era의 육체 친밀 같은 것): 0~100. 스킨십이 성공할수록 쌓이고, 호감과 따로 거절을 줄여 줌
 // 익숙함 100 → 스킨십 거절 -60%, 잠금(호감 부족)도 최대 40만큼 메워 줌
 function famOf(g) { return g.board.mode === 'confine' ? clamp(Math.round(condOf(g).fam || 0), 0, 100) : 0; }
-function famK(g, cmd) { return g.board.mode === 'confine' && catOf(cmd) === 'touch' ? 1 - famOf(g) * 0.006 : 1; }
+function famK(g, cmd) {
+    if (g.board.mode !== 'confine' || catOf(cmd) !== 'touch') return 1;
+    const scared = scaredOnce(g) && val(g, 'fear') >= 30 ? 0.7 : 1; // 겁먹었던 상대라 세게 밀어내지 못함
+    return (1 - famOf(g) * 0.006) * scared;
+}
 function famLevel(f) { return f < 15 ? '낯섦' : f < 40 ? '조금 익숙함' : f < 70 ? '익숙함' : '몸이 기억함'; }
 
 function commandOdds(g, cmd) {
     const score = reactScore(g, cmd);
     let shortfall = 0;
     for (const [id, min] of Object.entries(cmd.require || {})) shortfall += Math.max(0, min - (g.values[id] ?? 0));
-    if (shortfall > 0 && famK(g, cmd) < 1) shortfall = Math.max(0, shortfall - famOf(g) * 0.4); // 몸이 익숙하면 호감이 모자라도 받아들임
+    if (shortfall > 0 && g.board.mode === 'confine' && catOf(cmd) === 'touch') {
+        shortfall = Math.max(0, shortfall - famOf(g) * 0.4); // 몸이 익숙하면 호감이 모자라도 받아들임
+        if (scaredOnce(g)) shortfall = Math.max(0, shortfall - val(g, 'resignation') * 0.5); // 겁먹고 체념한 상대는 거부하지 못함
+    }
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     const moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130, 0, 0.6);
     const refuse = (1 - (1 - lockRefuse) * (1 - moodRefuse)) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1); // 선물은 잘 받아줌
