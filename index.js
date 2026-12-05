@@ -30,9 +30,9 @@ const ESCAPE_FROM_DAY = 5; // 감금 모드: 이 날부터 탈출을 시도할 �
 const ctx = () => SillyTavern.getContext();
 
 // ───────────────────────── 엔딩 보상 · 상점 ─────────────────────────
-const ENDING_POINTS = { good: 10, normal: 5, bad: 2 };
+const ENDING_POINTS = { good: 20, normal: 10, bad: 5 };
 const ENDING_KO = { good: '굿 엔딩', normal: '노말 엔딩', bad: '배드 엔딩' };
-const WON_PER_POINT = 400; // 굿 4000 · 노말 2000 · 배드 800원 (노말 7~8판이면 영구템 다 모임)
+const WON_PER_POINT = 200; // 굿 4000 · 노말 2000 · 배드 1000원 (노말 7~8판이면 영구템 다 모임)
 // 명령 종류: 상호작용 / 통제 / 스킨십 (버튼 칸에서 묶어서 보여줌)
 const CATS = [['talk', '상호작용'], ['care', '돌보기'], ['together', '함께하기'], ['control', '통제'], ['touch', '스킨십']];
 const CMD_CAT = {
@@ -926,6 +926,7 @@ function condBlock(g) {
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
         confine ? `- Used to the player's touch: ${famOf(g)}/100${famOf(g) >= 40 ? ' (their body no longer flinches away from it as before, even if their heart has not caught up)' : ''}` : '',
+        escapeSigns(g) ? `- ${name} is quietly getting ready to try escaping soon: show small signs of it in the scene (eyeing the lock or the window, testing the door when they think no one notices, memorising the player's routine) without actually attempting it yet.` : '',
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
 }
@@ -1987,7 +1988,7 @@ function renderGame(g, ch) {
 <div class="tdc-body">
   <div class="tdc-side">
     <div class="tdc-sta" title="${esc(ch.name)}의 체력 — 행동할 때마다 줄고, 하루를 마치면 일부 회복돼요"><span>${esc(ch.name)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-mini tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가요. 밤사이 체력이 기본 30 + 남은 칸의 40~65% 회복돼요 (캐릭터 분위기가 좋을수록 더)">하루 마치기</button></div>
-    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? `없음 (${ESCAPE_FROM_DAY}일째부터)` : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
+    ${b.escape && !g.ended ? (() => { const c = escapeChance(g), n = escapeChance(g, true); return `<div class="tdc-risk r${riskLabel(n) === '높음' ? 3 : riskLabel(n) === '보통' ? 2 : riskLabel(n) === '낮음' ? 1 : 0}" title="${ESCAPE_FROM_DAY}일째부터 탈출 의지가 방 보안보다 높으면 탈출을 시도해요. 밤(하루 마치기)에 가장 위험해요. 처음 빠져나가면 겨우 붙잡고, 두 번째로 빠져나가면 배드 엔딩.">탈출 위험: ${g.day < ESCAPE_FROM_DAY ? (escapeSigns(g) ? `내일부터 · <b>탈출을 준비하는 기색</b>` : `없음 (${ESCAPE_FROM_DAY}일째부터)`) : `${riskLabel(n)}${n && owns('observe') ? ` · 행동마다 ${pctTxt(c)} · 밤 ${pctTxt(n)} · 성공 ${pctTxt(escapeSuccess(g))}` : ''}`}${g.escapeNear ? ' · <b>한 번 빠져나갔음 — 다음엔 끝</b>' : ''}</div>`; })() : ''}
     ${condSide(g)}
     ${b.stats.map((s) => bar(s, g.values[s.id])).join('')}
     ${talents.length ? `<div class="tdc-tal">${talents.map((t) => `<span title="${esc(ko(t, 'desc'))}">${esc(ko(t, 'name'))}</span>`).join('')}</div>` : ''}
@@ -2306,6 +2307,11 @@ function escapeSuccess(g) {
     return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1);
 }
 
+// 탈출 판정 하루 전: 탈출 의지가 시도할 만큼 높으면 장면에 징후를 보여줌
+function escapeSigns(g) {
+    const e = g.board.escape;
+    return !!e && g.board.mode === 'confine' && !g.ended && g.day === ESCAPE_FROM_DAY - 1 && (g.values[e.stat] ?? 0) >= 35 && (g.values[e.stat] ?? 0) > (g.values[e.guard] ?? 0) - 20;
+}
 function riskLabel(c) { return c <= 0 ? '없음' : c < 0.15 ? '낮음' : c < 0.35 ? '보통' : '높음'; }
 
 // 탈출 시도가 일어나면 장면을 쓰고, 성공해서 게임이 끝났으면 true
