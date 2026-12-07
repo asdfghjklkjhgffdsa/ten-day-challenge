@@ -112,7 +112,7 @@
 #tdc-root .tdc-log-day { opacity: .65; font-variant-numeric: tabular-nums; }
 #tdc-root .tdc-res { font-size: .75em; padding: 1px 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); }
 #tdc-root .tdc-res.crit { background: #b84; color: #111; }
-#tdc-root .tdc-res:is(.refused, .failed) { background: #844; }
+#tdc-root .tdc-res:is(.refused, .failed) { background: #e9b9c8; color: #562c3c; }
 #tdc-root .tdc-delta { font-family: var(--monoFontFamily, monospace); font-size: .8em; opacity: .75; margin-top: 2px; }
 /* 장면 글은 실리 채팅 글(.mes_text)과 같은 스타일을 받는다 — 여기서는 덮어쓰지 않음 */
 #tdc-root .tdc-text { margin-top: 6px; }
