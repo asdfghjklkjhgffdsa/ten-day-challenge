@@ -1531,7 +1531,7 @@ function verbalControl(g, cmd) {
 function forceResistanceFactor(g) {
     const resistance = val(g, 'resentment') + (has(g, 'wariness') ? val(g, 'wariness') : val(g, 'stress')) / 2 + markOf(g, 'hate') * 12;
     const pressure = (val(g, 'fear') + val(g, 'resignation')) / 2 + val(g, 'obedience') + markOf(g, 'submit') * 12;
-    return clamp(0.60 + (resistance - pressure) / 1000, 0.47, 0.67);
+    return clamp(0.55 + (resistance - pressure) / 1000, 0.42, 0.62);
 }
 
 function controlResistanceChance(g, score) {
