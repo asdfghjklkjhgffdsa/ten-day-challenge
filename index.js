@@ -59,15 +59,51 @@ const PAIN_NIGHT = 15;
 function painOf(g) { return g.board.mode === 'confine' ? clamp(Math.round(condOf(g).pain || 0), 0, 100) : 0; }
 function painLevel(p) { return p < 10 ? '없음' : p < 30 ? '욱신거림' : p < 60 ? '아픔' : '극심함'; }
 // ── 각인 (era식): 하루 동안 크게 흔들리면 밤에 새겨지고, 그 판이 끝날 때까지 남음. LV 0~3 ──
-// 반발은 하루 순변화와 한 번의 통제로 받은 가장 큰 반발·경계 변화 중 큰 쪽을 사용한다.
+// 반발은 하루 순변화, 단일 강제 반응, 상한이 있는 누적 강제 반응을 비교한다.
 const MARKS = {
     pain: { ko: '고통', at: [40, 65, 85] },
     submit: { ko: '굴복', at: [8, 12, 15] },
     hate: { ko: '반발', at: [10, 18, 26] },
 };
-const HATE_FORGIVE = 2; // 반발 각인 한 단계를 푸는 데 필요한 점수 (좋은 날 1 + 사과 1 + 선물 1)
+const HATE_EASE = [null, { obedience: 35, resignation: 30 }, { obedience: 50, resignation: 45 }, { obedience: 65, resignation: 60 }];
+// eraDura statics.tjs + juelfuncs.tjs CalcJuel (_PARAMLV와 _PARAMLV_SUB를 합친 표). 확장의 0–100 변화량은 100배 해서 정산 표에 넣는다.
+const JEWEL_LEVELS = [100, 300, 500, 1500, 3000, 6000, 10000, 30000, 60000, 100000, 150000, 250000];
+const JEWEL_YIELDS = [1, 2, 10, 20, 100, 200, 1000, 2000, 3000, 5000, 8000, 12000];
+// 순종 비용: 공포·복종은 Dura=Aran 공통, 굴복·욕정은 둘을 섞음
+const OBEDIENCE_JEWELS = {
+    fear: { ko: '공포', cost: [10, 150, 1000, 3000, 8000] },
+    obedience: { ko: '복종', cost: [10, 100, 800, 3000, 15000] },
+    // 굴복: Aran처럼 초반은 싸고 Lv5까지 열림, 중반은 Dura 비용(1200/3000), Lv5는 Dura 공포 Lv5 비용(8000)
+    resignation: { ko: '굴복', cost: [20, 120, 1200, 3000, 8000] },
+    // 욕정: Aran 초반(30/300) + Dura(1000) + 굴복과 같은 후반(3000/8000)
+    lust: { ko: '욕정', cost: [30, 300, 1000, 3000, 8000] },
+};
+// eraDura ablup000.tjs 소질 배율: 꿋꿋함→침착함, 건방짐→반항적. 겁쟁이는 공포 비용표 자체가 다름
+const OBEDIENCE_TEMPER_K = { stoic: { fear: 3, obedience: 2, lust: 1.5, resignation: 1.5 }, defiant: { fear: 1.5, obedience: 2, lust: 1, resignation: 1.5 } };
+// 욕정 구슬 원천 (Dura 쾌락·정애 → 욕정): 욕망·욕정 수치가 오른 만큼 + 성공한 스킨십 (비용 × 욕망 단계 배율)
+const LUST_STATS = ['desire', 'attraction'];
+const LUST_STAT_K = 0.3; // Dura 정애→욕정은 욕망이 낮으면 거의 0. 대화로 오르는 욕망은 조금만 넣고, 욕정은 스킨십 위주로
+const LUST_TOUCH = 60; // 스킨십 비용 1당 원천
+const LUST_BY_DESIRE = [0.5, 0.75, 1, 1.25, 1.5, 2]; // Dura 욕망 Lv별 쾌락→욕정 배율 [.10~.40]을 Lv2=1 기준으로
+const LUST_TEMPER_K = { defiant: 0.5, stoic: 0.75 }; // Dura UP(욕정) 반항적 ×.5, 꿋꿋함 ×.75
+const JEWEL_SOURCE_IDS = ['fear', 'obedience', 'lust', 'resignation', 'resentment'];
+// 원본은 하루 행동 수가 훨씬 많다. 이 게임은 하루 행동이 적으므로(AI 호출 절약) 구슬 원천을 이만큼 키워서 정산한다.
+const JEWEL_SCALE = 4;
+// 반발은 원작의 반감(그 판 한정)과 달리 계속 남아서 거절·탈출·각인으로 따로 벌을 준다. 구슬 상쇄까지 같은 무게로 하면 이중 처벌이라 원천을 줄여 넣는다
+const RESENT_JEWEL_K = 0.5;
+// 신판: 원작 굴종(시키는 대로 하게 만듦) → 굴복, 일탈(하기 싫은 걸 시킴) → 반발. 순종이 오를수록 굴복은 늘고 반발은 줄어든다
+const SUBMIT_BASE = 3;
+const SUBMIT_TO_RESIGNATION = [0.5, 0.8, 1, 1.1, 1.2, 1.3]; // Dura 굴종 → 굴복
+const DEVIATE_TO_RESENTMENT = [1, 0.8, 0.7, 0.4, 0.2, 0]; // Dura 일탈 → 반감
+// 새 판: 행동으로 굴복 수치가 오르는 비율. 강압 루트에서 굴복이 7일째쯤 100에 막히지 않게. 굴복 구슬은 줄이기 전 오른 만큼 그대로 쌓인다
+const RESIGN_STAT_K = 0.7;
+const RESIGN_JEWEL_FULL = true;
+const NEW_REFUSE_K = 0.5;
+const BLIND_CALM = 6; // 눈가리개를 쓰고 있는 동안 행동마다 깎이는 평정심
+const RING_REQ = { affection: 90, obedienceLevel: 4 }; // 신판: 거절·불복 확률 배율
+const FORCE_BACKLASH_DAILY_CAP = 12; // 반복된 약한 강제만으로는 LV1까지 반영한다.
 function markOf(g, id) { return g.board.mode === 'confine' ? (g.marks?.[id] || 0) : 0; }
-function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}${id === 'hate' && g.forgive ? ` (풀리는 중 ${g.forgive}/${HATE_FORGIVE})` : ''}`).join(' · '); }
+function marksText(g) { return Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id, m]) => `${m.ko}${markOf(g, id)}`).join(' · '); }
 function recordMarkTransitions(g, before, day) {
     if (g.board.mode !== 'confine') return;
     for (const id of Object.keys(MARKS)) {
@@ -100,6 +136,15 @@ function markHistoryText(g, en) {
     }).filter(Boolean).join(en ? '\n' : ' | ');
 }
 
+function endingMarkContext(g) {
+    const history = markHistoryText(g, true);
+    if (!history) return '';
+    const eased = Object.entries(g.markHistory || {}).some(([id, record]) => record.peak > markOf(g, id) && record.lastEasedDay);
+    return `[Mark history — for characterization]\n${history}\n${eased
+        ? 'A mark eased during play. Connect that recovery to a specific recorded action or change when the record supports it. Let any remaining unease affect how the character responds; recovery does not erase what happened.'
+        : 'Use any established conflict or recurring mark to shape the character’s choices. Draw on actual events and do not invent an acquisition or reconciliation.'}\nFollow the supplied ending grade.`;
+}
+
 function dayStartSnap(g) { if (!g.dayStart) g.dayStart = { ...g.values }; return g.dayStart; }
 // 평정심 (감금 모드 상태값 0~100, 높을수록 잘 버팀): 겁주고 괴롭히면 깎이고, 잘 먹고 잘 잔 밤·달래기로 회복
 const CALM_START = { defiant: 80, stoic: 85, normal: 65, timid: 45 };
@@ -109,7 +154,7 @@ function calmOf(g) {
     return Number.isFinite(c.calm) ? clamp(Math.round(c.calm), 0, 100) : (CALM_START[g.board.temper] ?? 65);
 }
 // 갇혀 지내는 날이 길어질수록 평정심이 회복될 수 있는 한계가 내려감: 1일 100 → 하루 −5 → 10일 55 (침대가 있으면 +10)
-function calmCap(g) { return clamp(100 - 5 * ((g.day || 1) - 1) + (owns('bed') ? 10 : 0), 40, 100); }
+function calmCap(g) { if (newRules(g)) return 100; return clamp(100 - 5 * ((g.day || 1) - 1) + (owns('bed') ? 10 : 0), 40, 100); }
 function setCalm(g, v) { condOf(g).calm = clamp(Math.round(v), 0, calmCap(g)); }
 // era의 의존도처럼: 호감이 -50 이하면 '공포에 기댐'(공포·체념이 잘 쌓이고 경계는 덜 오름), 50 이상이면 '마음에 기댐'(다정함이 잘 먹힘)
 const AFF_TIER = 50;
@@ -119,13 +164,15 @@ function calmLevel(v) { return v <= 0 ? '탈진' : v < 30 ? '무너짐' : v < 60
 const FEAR_MARK = 60; // 한 번이라도 이만큼 겁먹었으면 '겁주다 챙기기' 통로가 열림
 // 반항적·침착한 캐릭터는 공포가 덜 오르므로 문턱을 낮춤
 function scaredOnce(g) { return (g.fearMark || 0) >= FEAR_MARK - ({ defiant: 15, stoic: 10 }[g.board.temper] || 0); }
-const HEART_WALL = 60; // 이 호감부터는 아이템 없이 잘 안 오름
 const GOOD_AFF = 90; // 굿 엔딩에 필요한 호감 (감금 모드)
+const ROMANCE_AFF = 40; // 원본의 연모 획득 1,000 기준을 0–100 척도에 환산
+const RELATION_OBEDIENCE_LEVEL = 3;
 
 // 한 번 누를 때마다 AI를 부르므로, 클릭 수를 줄이려고 한 번의 무게를 2배로: 수치 변화·체력·배고픔·평정심·익숙함이 행동마다 2배
 const STEP = 2;
 const FEAR_EASE = 0.6; // 명령으로 공포·경계가 내려가는 폭
 const PACE = 0.5 * STEP; // 명령 효과 전체 배율 (10일 밸런스)
+const AFF_BY_OBEDIENCE = [0.4, 0.5, 0.6, 0.75, 0.9, 1]; // 신판: 순종 Lv0~5별 다정한 행동 호감 배율
 const AFF_UP = 1.15; // 호감 오르는 폭 보너스 (미니게임 난이도)
 const COST_MULT = 1; // 명령 기본 체력은 처음 정한 값 그대로
 const FREE_COST = 10, GIFT_COST = 5;
@@ -135,30 +182,55 @@ const COST_VER = 3; // 3: 2배 했던 판을 원래 값으로 되돌림
 function extraCost(score) { return clamp(Math.round((10 - score) / 12), 0, 5); }
 function moodCost(cmd) { return !cmd.force && !cmd.item && ['talk', 'together', 'touch'].includes(catOf(cmd)); }
 const KIND_COST = 0.8, FORCE_COST = 1.3, REFUSED_COST = 1.2;
+const KIND_CALM = 2; // 신판: 다정한 행동 하나가 되돌려 주는 평정심 (× STEP)
+const SECURITY_COST = 10; // 신판: 문단속 점검·문 앞 지키기 체력
 const SECURITY_ACTIONS = new Set(['Check the locks', 'Stand guard at the door', 'Keep watch all night']);
-const LIGHT_CARE_ACTIONS = new Set(['Tend to their wounds', 'Bring a blanket', 'Give them a change of clothes', 'Wash them']);
+const LEGACY_LIGHT_CARE = new Set(['Tend to their wounds', 'Bring a blanket', 'Give them a change of clothes', 'Wash them']);
+function careLevelOf(cmd) {
+    return cmd.careLevel === 'light' || cmd.careLevel === 'normal' ? cmd.careLevel
+        : LEGACY_LIGHT_CARE.has(cmd.name) ? 'light' : 'normal';
+}
+function normalizeCareLevel(cmd) {
+    const careLevel = careLevelOf(cmd);
+    return careLevel === 'light' || cmd.careLevel === 'normal' ? { careLevel } : {};
+}
 function roomOnlyAction(g, cmd) {
     return g?.board?.mode === 'confine' && (SECURITY_ACTIONS.has(cmd.name) ||
-        cmd.name === 'Tidy up the room' || Object.hasOwn(ROOM_MOVES, cmd.name));
+        cmd.name === 'Tidy up the room');
 }
 function costOf(g, cmd) {
+    if (!newRules(g)) return costOfV1(g, cmd);
     cmd = resolveForce(g, cmd);
-    if (roomOnlyAction(g, cmd)) return 0;
-    if (g.board.mode === 'confine' && LIGHT_CARE_ACTIONS.has(cmd.name)) return Math.round(cmd.cost * 0.6);
+    if (roomOnlyAction(g, cmd)) return SECURITY_ACTIONS.has(cmd.name) ? SECURITY_COST : 0;
+    if (g.board.mode === 'confine' && careLevelOf(cmd) === 'light') {
+        const uses = Math.min(g.used?.[cmd.name] ?? 0, 2);
+        return Math.max(1, Math.round(cmd.cost * [0.6, 0.9, 1.2][uses]));
+    }
     const tone = g?.board?.mode === 'confine' && !cmd.item ? (cmd.force ? FORCE_COST : isKind(cmd) ? KIND_COST : 1) : 1;
     const step = g?.board?.mode === 'confine' ? STEP : 1;
     return Math.round((cmd.cost + (moodCost(cmd) ? extraCost(reactScore(g, cmd)) : 0)) * step * tone * (cmd.cond?.feed || cmd.cond?.snack ? 1 : hungerMult(g)));
 }
+// 판정 버전: 1 = v0.15.3까지의 판정, 2 = 구슬·원천(sources) 판정. 판을 새로 시작할 때만 기록하고, 이어하기는 시작한 버전을 그대로 쓴다.
+const RULES_VER = 2;
+function newRules(g) { return (g?.rulesVersion ?? 1) >= 2; }
 const CMD_VER = 17; // 기본 명령 목록 판 번호 (올리면 예전 판에 새 명령이 붙음)
-// 코드는 원문 대신 SHA-256으로만 둠
-const REVERSE_HASH = '4bdd55147bd05d951e3254d2252851c1da3e013dbb1c0f0a9130eaad28cdb185';
-const ADMIN_HASH = '17756315ebd47b7110359fc7b168179bf6f2df3646fcc888bc8aa05c78b38ac1';
-const SPICY_HASH = 'd2bb4234a35de024aa39ba2826d980dd9f2b0efb91ff978264ddf699aeaff68d'; // 폭력·스킨십 버튼 열기
+const MAX_COMMANDS = 100;
+// 코드는 원문 대신 솔트를 붙여 여러 번 반복한 SHA-256 값으로만 둠 (keyHash 참고)
+const KEY_SALT = '373784404df208407c19f572';
+const KEY_ROUNDS = 20000;
+const REVERSE_HASH = '056777841cc6e39ed95335537d732c250e9b55f48f957838aa6dc93102d7d973';
+const ADMIN_HASH = 'd2cdfb0a25b6434fca0e6720ac9a142066bdb131eeac4ea4026334815688643f';
+const SPICY_HASH = 'a305d6ba2446b387173d9362451f8d2e901f4500d588c73db7beccd0f95cbffc'; // 폭력·스킨십 버튼 열기
 // 휴대폰으로 http://(내부 IP) 접속하면 crypto.subtle이 없어서 직접 계산
+let shaConsts = null;
 function sha256js(t) {
-    const K = [], H = [];
-    let n = 2;
-    for (let c = 0; c < 64; n++) { let p = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { p = false; break; } if (p) { if (c < 8) H[c] = (Math.pow(n, 1 / 2) % 1) * 2 ** 32 | 0; K[c++] = (Math.pow(n, 1 / 3) % 1) * 2 ** 32 | 0; } }
+    if (!shaConsts) {
+        const K = [], H = [];
+        let n = 2;
+        for (let c = 0; c < 64; n++) { let p = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { p = false; break; } if (p) { if (c < 8) H[c] = (Math.pow(n, 1 / 2) % 1) * 2 ** 32 | 0; K[c++] = (Math.pow(n, 1 / 3) % 1) * 2 ** 32 | 0; } }
+        shaConsts = { K, H };
+    }
+    const K = shaConsts.K, H = [...shaConsts.H];
     const bytes = [...new TextEncoder().encode(t)], bitLen = bytes.length * 8;
     bytes.push(0x80); while (bytes.length % 64 !== 56) bytes.push(0);
     for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? 0 : (bitLen >>> (i * 8)) & 255);
@@ -182,6 +254,19 @@ function sha256js(t) {
 async function sha256(t) {
     try { if (crypto?.subtle) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); } } catch { /* 아래로 */ }
     return sha256js(t);
+}
+// 입력한 코드 → SHA-256 → (솔트 + 이전 값)을 KEY_ROUNDS번 다시 해시. 저장된 값만으로는 원문을 바로 알 수 없게.
+async function keyHash(code) {
+    let v = await sha256(code);
+    const subtle = (() => { try { return crypto?.subtle || null; } catch { return null; } })();
+    const enc = new TextEncoder();
+    for (let i = 0; i < KEY_ROUNDS; i++) {
+        if (subtle) {
+            const b = await subtle.digest('SHA-256', enc.encode(KEY_SALT + v));
+            v = [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+        } else v = sha256js(KEY_SALT + v);
+    }
+    return v;
 }
 const ADMIN_MONEY = 100000000;
 const START_MONEY = 1000;
@@ -223,12 +308,23 @@ const SHOP = [
     offerableTool('rotor', 'rotor', '로터', 500, 2),
     offerableTool('vibe', 'vibe', '바이브', 900, 3),
     offerableTool('e_massager', 'E massager', 'E마사지기', 1500, 4),
+    // eraDura·Aran 아이마스크: 씌울 때와 쓰고 있는 동안 기력(평정심)이 깎인다
+    { id: 'blindfold', kind: 'tool', price: 600, name: 'Blindfold', name_ko: '눈가리개', desc_ko: '10일 모드에서 눈가리개 씌우기가 열립니다. 쓰고 있는 동안 평정심이 계속 깎여요.',
+        commands: [
+            { name: 'Blindfold them', name_ko: '눈가리개 씌우기', desc: 'Cover their eyes with a blindfold so they cannot see. Show how they react to losing their sight.', desc_ko: '앞을 못 보게 눈가리개를 씌운다', cat: 'control', cost: 8, force: true, modes: ['confine'],
+                effects: { fear: 4, wariness: 4, escape: -3, security: 3 }, react: { fear: 1 }, cond: { blind: true, deltas: { calm: -15 } } },
+            { name: 'Remove the blindfold', name_ko: '눈가리개 풀어주기', desc: 'Take the blindfold off.', desc_ko: '눈가리개를 벗겨 준다', cat: 'control', cost: 4, modes: ['confine'],
+                effects: { wariness: -2, fear: -2, affection: 1 }, cond: { blind: false } },
+        ] },
+    // eraDura·Aran 엔게이지링: 조건을 갖추면 건네는 순간 전용 엔딩
+    { id: 'ring', kind: 'gift', price: 15000, name: 'Engagement ring', name_ko: '약혼반지', ring: true,
+        desc_ko: '연모 · 반발 각인 없음 · 호감 90 이상 · 순종 Lv4 이상일 때 건넬 수 있어요. 건네면 전용 엔딩으로 끝납니다.', effects: { affection: 10 } },
     { id: 'cctv', kind: 'perk', price: 5000, name: 'Security camera', name_ko: '감시 카메라', desc_ko: '감금 모드: 탈출 시도가 성공할 확률이 절반으로' },
 ];
 // 상점 목록: 직접 고친 목록(JSON)이 있으면 그걸, 없으면 기본 목록
 // 영구 물품(perk)은 효과가 코드에 묶여 있어서 아는 것(단서 보기·자물쇠·카메라)만 쓸 수 있음
 const PERK_IDS = SHOP.filter(item => item.kind === 'perk').map(item => item.id);
-const NEW_DEFAULT_ITEMS = new Set(['wipes', 'quick_snack', 'warm_pack', 'keepsake_card', 'mirror', 'video_player', 'lotion', 'rotor', 'vibe', 'e_massager']);
+const NEW_DEFAULT_ITEMS = new Set(['wipes', 'quick_snack', 'warm_pack', 'keepsake_card', 'mirror', 'video_player', 'lotion', 'rotor', 'vibe', 'e_massager', 'blindfold', 'ring']);
 // 단서 보기: 산 뒤에도 상점에서 껐다 켰다 할 수 있음
 function clueOn() { return owns('observe') && !store().options.hideClues; }
 // 도구를 소지하면 연결된 명령이 열리고, singleUse 도구는 성공한 사용에서만 소모한다.
@@ -245,7 +341,7 @@ function toolCommands(g) {
             if (c.modes && !c.modes.includes(g.board.mode)) continue;
             if (g.board.commands.some((x) => x.name === c.name)) continue;
             const effects = fix(c.effects, -30, 30);
-            if (!Object.keys(effects).length) continue;
+            if (!Object.keys(effects).length && !c.cond && !c.pain) continue;
             out.push({ ...c, effects, react: fix(c.react, -3, 3), require: fix(c.require, 0, 100), tool: it.id });
         }
     }
@@ -279,6 +375,7 @@ function normShop(arr) {
             if (!Object.keys(eff).length) continue;
             it.effects = eff;
             if (x.keepsake === true) it.keepsake = true;
+            if (x.ring === true) it.ring = true;
             const nc = normCond(x.cond); if (nc.cond) it.cond = nc.cond; // 먹이기·씻기기 같은 상태 변화
         }
         if (kind === 'potion') it.amount = clamp(Math.round(+x.amount || 50), 1, 100);
@@ -296,6 +393,8 @@ function normShop(arr) {
                     cost: clamp(Math.round(num(c.cost, 10)), 0, 100), effects: nums(c.effects), react: nums(c.react), require: nums(c.require),
                     force: !isMutualAction(c) && !!c.force, ...(c.mutual === true ? { mutual: true } : {}),
                     ...(Array.isArray(c.modes) ? { modes: c.modes.filter(m => ['free', 'confine'].includes(m)) } : {}), ...(CATS.some(([k]) => k === c.cat) ? { cat: c.cat } : {}), ...normCond(c.cond),
+                    ...(c.pain !== undefined ? { pain: clamp(Math.round(num(c.pain, 0)), 0, 100) } : {}),
+                    ...normalizeFollowUp(c), ...normalizeCareLevel(c),
                 });
             }
             if (cmds.length) it.commands = cmds;
@@ -335,6 +434,7 @@ function store() {
     if (typeof o.profile !== 'string') o.profile = '';
     if (typeof o.transProfile !== 'string') o.transProfile = '';
     if (typeof o.autoTrans !== 'boolean') o.autoTrans = false;
+    if (typeof o.morningScene !== 'boolean') o.morningScene = false; // 하루 마칠 때 아침 장면(AI 호출 1번) 쓰기. 끄면 이전처럼 날짜만 넘어감
     if (typeof o.transPrompt !== 'string' || !o.transPrompt.trim() || o.transPrompt.trim() === OLD_TRANS_PROMPT) o.transPrompt = DEFAULT_TRANS_PROMPT;
     if (o.mode !== 'free' && o.mode !== 'confine') o.mode = 'free'; // 처음엔 자유 육성(30일)이 기본
     // 소지금·소지품: 페르소나 공통
@@ -386,7 +486,7 @@ function toBase64(str) {
 const games = new Map();      // avatar → 게임 | null(없음) | 'error'
 const loadingGames = new Map();
 const writeChains = new Map(); // avatar → 저장 순서 보장용
-const potionWrites = new WeakMap();
+const progressCommits = new WeakMap();
 let startupMigration = Promise.resolve();
 let resettingAll = false;
 
@@ -681,7 +781,6 @@ async function prepareSheets(ch, p, board, only, refresh = false) {
         save();
     }
     board.charBrief = sheets[key] || '';
-    board.sheetMigrated = true;
     if (!board.reverseRoles) applyAutoTraits(board, summaryTraits(board.charBrief) || store().traits?.[key]);
 }
 
@@ -689,17 +788,40 @@ function collectEnding(g) {
     if (!g?.reward) return;
     const e = g.log.findLast(x => x.ending && x.ending !== 'pending');
     if (!e) return;
-    const records = store().endings ||= [];
+    const m = store();
     const id = JSON.stringify([g.avatar, g.created, e.id]);
+    if (m.deletedEndings?.includes(id)) return;
+    const records = m.endings ||= [];
     const previous = records.find(x => x.id === id);
     if (previous) {
         if (e.ko && previous.ko !== e.ko) { previous.ko = e.ko; save(); }
         return;
     }
-    const choices = [...(g.archive || []), ...g.log].filter(x => x.kind === 'act' && !x.ending)
+    const choices = [...(g.archive || []), ...g.log].filter(x => x.kind === 'act' && !x.ending && !x.morning)
         .map(x => `${x.day}일 · ${x.action}${CONTROL_RESPONSES[x.reaction] ? ` (${x.result === 'failed' ? '실패' : '실행'} · ${CONTROL_RESPONSES[x.reaction].ko})` : ['refused', 'failed'].includes(x.result) ? ` (${RESULT_TXT[x.result]})` : ''}`.replace(/\s+/g, ' '));
     records.unshift({ id, name: g.charName, grade: g.reward.grade, route: e.route, ...(g.board.reverseRoles ? { reverseRoles: true } : {}), marks: markHistoryText(g, false), created: g.created, choices, text: e.text, ko: e.ko });
     save();
+}
+
+function renderEndingLibrary() {
+    const records = store().endings || [];
+    return `<section class="tdc-endings" aria-label="엔딩 도감">
+    <div class="tdc-row tdc-sticky"><b>엔딩 도감 (${records.length})</b><button class="tdc-x" data-a="endings-close" aria-label="엔딩 도감 닫기">✕</button></div>
+    ${records.map((x,i) => `<details class="tdc-group" data-ending="${esc(x.id)}"><summary>${esc(x.name)} · ${esc(ENDING_KO[x.grade])}${RELATION_TRAITS[x.route] ? ` · ${RELATION_TRAITS[x.route].ko}` : ''}${x.reverseRoles ? ' · 리버스' : ''} · ${new Date(x.created).toLocaleDateString('ko-KR')}</summary>
+    <div class="tdc-story">${esc(x.ko || x.text || '장면 없음')}</div>
+    ${x.marks ? `<p class="tdc-dim">${esc(x.marks)}</p>` : ''}
+    ${x.ko ? `<details><summary>원문</summary><div class="tdc-story">${esc(x.text)}</div></details>` : ''}
+    <details><summary>선택 기록 (${x.choices?.length ?? 0})</summary><div data-history="${i}"></div></details><div class="tdc-row"><button class="tdc-btn danger" data-a="ending-delete" data-k="${esc(x.id)}" ${busy ? 'disabled' : ''}>기록 삭제</button></div></details>`).join('') || '<p class="tdc-dim">기록된 엔딩이 없습니다.</p>'}
+    <button class="tdc-btn" data-a="scan" ${busy ? 'disabled' : ''}>기존 저장에서 엔딩 가져오기</button></section>`;
+}
+
+function deleteEnding(id) {
+    const m = store();
+    const index = (m.endings || []).findIndex(record => record.id === id);
+    if (index < 0 || !confirm('이 엔딩을 도감에서 삭제하시겠습니까?')) return;
+    m.endings.splice(index, 1);
+    (m.deletedEndings ||= []).push(id);
+    save(); render();
 }
 
 function library(ch, g) {
@@ -712,17 +834,14 @@ function library(ch, g) {
     const relationStatus = relation ? (omit ? '이 판에 적용 안 함' : '이 판에 적용')
         : relation === '' ? '카드에 명시된 관계 없음' : '저장된 관계 없음';
     const fields = [['character', '캐릭터', sheetKey(ch)], ['relationship', '유저와의 관계', relationKey(ch)], ['persona','페르소나',personaKey(p)]];
-    return `<details class="tdc-group"><summary>엔딩 도감 (${records.length})</summary>
-    ${records.map((x,i) => `<details><summary>${esc(x.name)} · ${esc(ENDING_KO[x.grade])}${RELATION_TRAITS[x.route] ? ` · ${RELATION_TRAITS[x.route].ko}` : ''}${x.reverseRoles ? ' · 리버스' : ''} · ${new Date(x.created).toLocaleDateString('ko-KR')}</summary>
-    <div class="tdc-story">${esc(x.ko || x.text || '장면 없음')}</div>
-    ${x.marks ? `<p class="tdc-dim">${esc(x.marks)}</p>` : ''}
-    ${x.ko ? `<details><summary>원문</summary><div class="tdc-story">${esc(x.text)}</div></details>` : ''}
-    <details><summary>선택 기록 (${x.choices.length})</summary><div data-history="${i}"></div></details></details>`).join('') || '기록된 엔딩이 없습니다.'}
-    <button class="tdc-btn" data-a="scan">기존 저장에서 엔딩 가져오기</button></details>
+    return `<button class="tdc-btn" data-a="endings-open">엔딩 도감 (${records.length})</button>
     ${(g?.board.mode ?? modeFor(ch)) === 'confine' ? `<details class="tdc-group"><summary>10일 엔딩 조건</summary>
     <p>굿 엔딩 공통 조건은 탈출 의지 30 이하, 반발 각인 0입니다.</p>
-    <p><b>깊은 신뢰</b> · 호감 ${GOOD_AFF} 이상, 경계 20 이하, 반발 25 미만, 안심한 날 4일 이상${g ? ` (현재 ${g.reassuringDays ?? 0}일)` : ''}. 안심한 날은 다정한 행동을 했고 폭력 없이 경계 35 이하로 마친 날입니다.</p>
-    <p><b>연모</b> · 호감 85 이상, 공포 25 이하, 경계 30 이하, 반발 30 미만.</p>
+    ${g && !newRules(g) ? `<p class="tdc-dim">이 판은 업데이트 전에 시작해 구판 판정으로 진행됩니다.</p>
+    <p><b>깊은 신뢰</b> · 호감 ${GOOD_AFF} 이상, 경계 20 이하, 반발 25 미만, 안심한 날 4일 이상 (현재 ${g.reassuringDays ?? 0}일). 안심한 날은 다정한 행동을 했고 폭력 없이 경계 35 이하로 마친 날입니다.</p>
+    <p><b>연모</b> · 호감 85 이상, 공포 25 이하, 경계 30 이하, 반발 30 미만.</p>` : `<p><b>연모 획득</b> · 호감 ${ROMANCE_AFF} 이상, 순종 Lv.${RELATION_OBEDIENCE_LEVEL} 이상. 밤 정산에서 확인합니다.</p>
+    <p><b>연모 엔딩</b> · 연모 소질 보유, 호감 85 이상, 공포 25 이하, 경계 30 이하, 반발 30 미만.</p>
+    <p><b>깊은 신뢰 엔딩</b> · 깊은 신뢰 소질, 호감 ${GOOD_AFF} 이상, 경계 20 이하, 반발 25 미만. 깊은 신뢰에는 순종 Lv.${RELATION_OBEDIENCE_LEVEL} 이상과 안심한 날 4일 이상${g ? ` (현재 ${g.reassuringDays ?? 0}일)` : ''}이 필요합니다.</p>`}
     <p><b>예속</b> · 굴복 70 이상·각인 2단계 이상이면 예속 분기입니다. 굴복 60 이상에서 유지됩니다.</p>
     </details>` : ''}
     <details class="tdc-group"><summary>시트 요약 관리</summary>
@@ -734,8 +853,10 @@ function library(ch, g) {
     <details class="tdc-group"><summary>각인 기준과 이력</summary>각인은 10일 모드에서 매일 밤 판정합니다.
     ${g && markHistoryText(g, false) ? `<p>${esc(markHistoryText(g, false))}</p>` : ''}
     ${Object.entries(MARKS).map(([k,m]) => `<p>${m.ko} · ${m.at.join(' / ')} · 현재 ${g ? markOf(g,k) : 0}단계</p>`).join('')}
-    고통은 회복 전 수치, 굴복은 하루 체념 증가량으로 판정합니다. 반발은 하루 순변화와 단일 통제 반응 중 큰 값을 적용합니다.
-    조건을 충족한 돌봄·사과·선물로 해소 점수가 쌓입니다. ${HATE_FORGIVE}점마다 각인 한 단계가 해소됩니다.</details>`;
+    ${g && !newRules(g) ? `고통은 회복 전 수치, 굴복은 하루 체념 증가량으로 판정합니다. 반발은 하루 순변화와 단일 통제 반응 중 큰 값을 적용합니다.
+    조건을 충족한 돌봄·사과·선물로 해소 점수가 쌓입니다. ${V1_HATE_FORGIVE}점마다 각인 한 단계가 해소됩니다.${g.forgive ? ` (지금 ${g.forgive}/${V1_HATE_FORGIVE})` : ''}` : `고통은 회복 전 수치, 굴복은 하루 증가량으로 판정합니다. 반발은 하루 순변화, 가장 큰 단일 강제 반응, 누적 강제 반응 중 가장 큰 값을 적용합니다. 누적 보정은 하루 최대 ${FORCE_BACKLASH_DAILY_CAP}입니다.
+    폭력이나 새 반발 각인에 해당하는 일이 없는 날에는 순종·굴복 조건을 충족하면 밤에 반발 각인이 한 단계 낮아집니다.
+    <p>${HATE_EASE.slice(1).map(({ obedience, resignation }, i) => `Lv.${i + 1} · 순종 ${obedience} / 굴복 ${resignation}`).join('<br>')}</p>`}</details>`;
 }
 
 async function manageLibrary(a, btn, ch, g) {
@@ -1026,15 +1147,23 @@ const FOLLOW_UPS = {
     'Withdraw the instruction': 'Give an instruction',
     'Keep the promise': 'Make a small promise',
 };
+function normalizeFollowUp(command) {
+    const names = Array.isArray(command.followAfter) ? command.followAfter : [command.followAfter];
+    const followAfter = [...new Set(names.filter(name => typeof name === 'string')
+        .map(name => name.trim().slice(0, 24)).filter(Boolean))].slice(0, MAX_COMMANDS);
+    const followGroup = typeof command.followGroup === 'string' ? command.followGroup.trim().slice(0, 40) : '';
+    return { ...(followAfter.length ? { followAfter } : {}), ...(followAfter.length && followGroup ? { followGroup } : {}) };
+}
+
+function followUpParents(command) {
+    if (command.followAfter?.length) return command.followAfter;
+    return Object.hasOwn(FOLLOW_UPS, command.name) ? [FOLLOW_UPS[command.name]] : [];
+}
 const MUTUAL_STEPS = new Set([
     'Offer a hand', 'Hold hands', 'Sit nearby quietly', 'Sit a little closer', 'Kiss', 'Draw close again', 'Make a small promise',
 ]);
 const EVERYDAY_TOUCH = new Set(['Offer a hand', 'Hold hands', 'Sit nearby quietly', 'Sit a little closer']);
-const ROOM_MOVES = {
-    'Move to the window': 'near the window',
-    'Move to the table': 'at the table',
-    'Move beside the bed': 'beside the bed',
-};
+const REMOVED_ROOM_MOVES = new Set(['Move to the window', 'Move to the table', 'Move beside the bed']);
 const ADDED_COMMANDS = [
     { name: 'Make a small promise', name_ko: '작은 약속하기', desc: 'Agree on one small thing that can be delivered today, such as bringing a blanket later. Keep the promise specific.', cat: 'talk', cost: 4, effects: { affection: 1, wariness: -1, trust: 1 } },
     { name: 'Offer a quiet break', name_ko: '잠깐 쉬자고 하기', desc: 'Offer a short break and keep the room quiet if accepted.', cat: 'care', cost: 3, effects: { fear: -2, comfort: 2, stress: -1 } },
@@ -1047,16 +1176,62 @@ const ADDED_COMMANDS = [
     { name: 'Offer a hand', name_ko: '손 내밀기', desc: 'Offer an open hand. Show their answer only, without holding hands yet.', desc_ko: '손을 내밀고 상대 반응을 기다린다', cat: 'touch', cost: 4, effects: { affection: 1 }, react: { affection: 1, wariness: -1 } },
     { name: 'Sit a little closer', name_ko: '가까이 앉기', desc: 'Ask whether you can move a little closer after they accepted your company. Preserve their space if they decline.', desc_ko: '곁에 있어도 좋다는 반응을 본 뒤 자리를 조금 좁힌다', cat: 'together', cost: 5, effects: { affection: 2, wariness: -2, comfort: 2 }, react: { affection: 1, wariness: -1 } },
     { name: 'Draw close again', name_ko: '다시 가까워지기', desc: 'After the previous invitation was accepted, ask whether they still want to draw close. Keep the beat non-graphic.', desc_ko: '직전 제안을 받아들인 상대에게 다시 가까워져도 좋은지 묻는다', cat: 'touch', cost: 9, require: { affection: 60, trust: 40 }, effects: { affection: 4, wariness: -3, comfort: 3 }, react: { affection: 1, wariness: -1 } },
-    ...Object.keys(ROOM_MOVES).map((name, i) => ({
-        name, name_ko: ['창가로 이동', '테이블로 이동', '침대 옆으로 이동'][i],
-        desc: `Move within the room to a spot ${ROOM_MOVES[name]}. The other character chooses their own position.`,
-        cat: 'together', cost: 0, force: true, effects: { wariness: 0 },
-    })),
 ];
 function extraCommands(mode) {
     const confined = ['Give an instruction', 'Withdraw the instruction'];
-    return ADDED_COMMANDS.filter(c => mode === 'confine' ? c.name !== 'Offer a quiet break' : (!confined.includes(c.name) && !Object.hasOwn(ROOM_MOVES, c.name)))
+    return ADDED_COMMANDS.filter(c => mode === 'confine' ? c.name !== 'Offer a quiet break' : !confined.includes(c.name))
         .map(c => ({ ...c, effects: { ...c.effects }, react: { ...c.react }, require: { ...c.require } }));
+}
+
+// 자동 이관은 기존 기본값과 일치하는 항목만 바꾼다. 0은 중복 기본 효과 제거를 뜻한다.
+const CONFINE_EFFECT_UPDATES = {
+    'Talk to them': { affection: [2, 1], escape: [-1, 0] },
+    'Bring a meal': { affection: [2, 1] },
+    'Intimidate': { fear: [10, 8] },
+    'Give an instruction': { resignation: [2, 0] },
+    'Refuse to negotiate': { resignation: [4, 0] },
+    '"No one is coming"': { resignation: [8, 3] },
+    'Silent treatment': { resignation: [4, 1] },
+    'Leave them alone': { resignation: [3, 0] },
+    'Slap them': { fear: [12, 10], resignation: [3, 0] },
+    'Hit them': { fear: [18, 15], resignation: [4, 0] },
+    'Tie them up completely': { resignation: [2, 0] },
+    'Gag them': { resignation: [1, 0] },
+    'Soothe': { escape: [2, 0] },
+    'Apologize': { escape: [2, 0] },
+    'Ask what they want to eat': { resignation: [1, 0] },
+    'Tell them to wash up': { resignation: [2, 0] },
+    'Wash them': { resignation: [2, 0] },
+    'Give them a change of clothes': { resignation: [1, 0] },
+    'Tidy up the room': { resignation: [2, 0] },
+    'Brush their hair': { resignation: [2, 0] },
+    'Eat together': { resignation: [2, 0] },
+    'Open up to them': { resignation: [3, 0] },
+};
+
+// 신판 기본 버튼 중 원천값으로 옮긴 것: 같은 수치를 effects에서 빼고 sources로 옮긴다 (두 번 반영되지 않게)
+const SOURCE_DEFAULTS = {
+    'Intimidate': { fear: 10 },
+    'Soothe': { affection: 2 },
+};
+function applySourceDefaults(commands) {
+    for (const cmd of commands) {
+        const sources = SOURCE_DEFAULTS[cmd.name];
+        if (!sources || cmd.sources) continue;
+        cmd.effects = { ...cmd.effects };
+        for (const id of Object.keys(sources)) delete cmd.effects[id];
+        cmd.sources = { ...sources };
+    }
+}
+
+function adjustConfineDefaults(commands) {
+    for (const cmd of commands) {
+        for (const [id, [before, after]] of Object.entries(CONFINE_EFFECT_UPDATES[cmd.name] || {})) {
+            if (cmd.effects?.[id] !== before) continue;
+            if (after) cmd.effects[id] = after;
+            else delete cmd.effects[id];
+        }
+    }
 }
 
 function confineTemplate(ch) {
@@ -1091,7 +1266,7 @@ function confineTemplate(ch) {
         ['Ask about their past', '지난 이야기 묻기', 'Ask about their life before this', '여기 오기 전 삶에 대해 묻는다', 5, {}, { wariness: -2, affection: 3, escape: 1 }, { wariness: -1, affection: 1 }],
         ['Ask what they want to eat', '먹고 싶은 것 묻기', 'Ask what they would like for the next meal', '다음 끼니로 뭘 먹고 싶은지 묻는다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -1, affection: 0.5 }],
         ['Sit nearby quietly', '조용히 곁에 있기', 'Offer to sit nearby in silence. Give them room to decline the company', '말없이 곁에 있어도 되는지 묻는다', 5, {}, { fear: -3, wariness: -1, affection: 1 }, { fear: -1, wariness: -1 }],
-        ['Tend to their wounds', '몸 상태 챙기기', 'Check on scrapes, bruises and how they are feeling', '다친 데나 아픈 데가 없는지 챙긴다', 10, {}, { wariness: -5, fear: -3, affection: 4 }, { wariness: -1, fear: -0.5 }],
+        ['Tend to their wounds', '몸 상태 챙기기', 'Check on scrapes, bruises and how they are feeling', '다친 데나 아픈 데가 없는지 챙긴다', 10, {}, { wariness: -5, fear: -3, affection: 4 }, { wariness: -1, fear: -0.5 }, false, null, 'light'],
         ['Apologize', '사과하기', 'Apologize for what you have done', '이렇게 한 것을 사과한다', 10, {}, { wariness: -3, affection: 3, escape: 2 }, { affection: 1, wariness: -1 }],
         ['Answer their questions', '질문에 답하기', 'Answer what they ask using only established facts. Do not invent a motive', '상대가 묻는 말에 아는 만큼 답한다', 6, {}, { wariness: -4, fear: -2, affection: 2 }, { wariness: -1, resentment: -0.5 }],
         ['Silent treatment', '말 안 하기', 'Come in, do what needs doing and leave without a word', '들어와서 할 일만 하고 아무 말 없이 나간다', 5, {}, { resignation: 4, fear: 3, affection: -2, wariness: 2 }, { resignation: 0.5 }, true],
@@ -1107,11 +1282,11 @@ function confineTemplate(ch) {
         ['Remove the gag', '재갈 풀어주기', 'Take the gag out', '재갈을 풀어준다', 5, {}, { wariness: -3, fear: -2, affection: 2, escape: 1 }, {}, true, { gag: false }],
         // ── 돌보기: 씻기·옷 ──
         ['Tell them to wash up', '씻으라고 하기', 'Bring towels and tell them to go wash up', '수건을 건네고 씻고 오라고 한다', 5, {}, { resignation: 2, wariness: -1, fear: -1 }, { resignation: 1, wariness: -0.5 }, false, { clean: 'self' }],
-        ['Wash them', '씻겨주기', 'Help them wash up with warm water and a towel', '따뜻한 물과 수건으로 씻겨준다', 15, { affection: 20 }, { affection: 4, wariness: -3, fear: -2, resignation: 2 }, { affection: 1.5, wariness: -1.5, fear: -0.5 }, false, { clean: 'full' }],
-        ['Give them a change of clothes', '갈아입을 옷 주기', 'Bring clean clothes for them to change into', '깨끗한 갈아입을 옷을 가져다준다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -0.5, affection: 0.5 }, false, { clothes: true }],
+        ['Wash them', '씻겨주기', 'Help them wash up with warm water and a towel', '따뜻한 물과 수건으로 씻겨준다', 15, { affection: 20 }, { affection: 4, wariness: -3, fear: -2, resignation: 2 }, { affection: 1.5, wariness: -1.5, fear: -0.5 }, false, { clean: 'full' }, 'light'],
+        ['Give them a change of clothes', '갈아입을 옷 주기', 'Bring clean clothes for them to change into', '깨끗한 갈아입을 옷을 가져다준다', 5, {}, { wariness: -2, affection: 2, resignation: 1 }, { wariness: -0.5, affection: 0.5 }, false, { clothes: true }, 'light'],
         ['Ask if they need anything', '필요한 거 묻기', 'Ask if there is anything they need', '필요한 게 있는지 묻는다', 5, {}, { wariness: -2, affection: 2, fear: -1 }, { wariness: -0.5, affection: 0.5 }],
         ['Bring a snack', '간식 가져다주기', 'Bring a little something to eat between meals', '끼니 사이에 먹을 것을 조금 가져다준다', 5, {}, { affection: 2, wariness: -1, fear: -1 }, { affection: 0.5, wariness: -0.5 }, false, { snack: true }],
-        ['Bring a blanket', '담요 가져다주기', 'Bring a warm blanket and drape it over them', '따뜻한 담요를 가져다 덮어준다', 5, {}, { fear: -3, wariness: -2, affection: 2 }, { wariness: -0.5, fear: -0.5 }],
+        ['Bring a blanket', '담요 가져다주기', 'Bring a warm blanket and drape it over them', '따뜻한 담요를 가져다 덮어준다', 5, {}, { fear: -3, wariness: -2, affection: 2 }, { wariness: -0.5, fear: -0.5 }, false, null, 'light'],
         ['Tidy up the room', '방 치워주기', 'Clean up the room and change the bedding', '방을 치우고 이부자리를 갈아준다', 0, {}, { wariness: -2, resignation: 2, affection: 1 }, { resignation: 0.5 }, true, { tidy: true }],
         ['Rub their sore wrists', '손목 주물러주기', 'Rub the red marks the rope left on their wrists', '밧줄 자국이 남은 손목을 주물러준다', 10, { affection: 10 }, { affection: 4, fear: -3, wariness: -3 }, { affection: 1, wariness: -1 }],
         ['Brush their hair', '머리 빗어주기', 'Gently brush and tidy their hair', '헝클어진 머리를 살살 빗어준다', 10, { affection: 20 }, { affection: 4, fear: -2, resignation: 2, wariness: -2 }, { affection: 1, wariness: -1 }],
@@ -1125,11 +1300,13 @@ function confineTemplate(ch) {
         ['Promise to let them go', '보내주겠다고 약속', 'Promise to let them go someday', '언젠가 보내주겠다고 약속한다', 10, { affection: 25 }, { escape: -10, wariness: -5, affection: 3 }, { affection: 1, wariness: -1 }],
         ['Offer some space', '혼자 쉴 시간 주기', 'Offer some quiet time, and step away if they prefer to be alone', '혼자 쉬고 싶은지 묻고 원하면 잠시 자리를 비운다', 5, {}, { wariness: -2, fear: -3, resentment: -3 }, { fear: 0.5, wariness: -0.5 }],
         ['Open up to them', '속마음 털어놓기', 'Tell them why you did this', '왜 이렇게 했는지 털어놓는다', 15, { affection: 40 }, { affection: 8, escape: -6, resignation: 3 }, { affection: 1.5, wariness: -1 }],
-    ].map(([ne, nk, de, dk, cost, require, effects, react, force, cond]) => ({
-        name: t(ne, nk), desc: t(de, dk), cost: cost * COST_MULT, require, effects, react: react || {}, force: !!force, ...(cond ? { cond } : {}),
+    ].map(([ne, nk, de, dk, cost, require, effects, react, force, cond, careLevel]) => ({
+        name: t(ne, nk), desc: t(de, dk), cost: cost * COST_MULT, require, effects, react: react || {}, force: !!force, ...(cond ? { cond } : {}), ...(careLevel ? { careLevel } : {}),
         ...(en ? { name_ko: nk, desc_ko: dk } : {}),
     }));
     cmds.push(...extraCommands('confine'));
+    adjustConfineDefaults(cmds);
+    applySourceDefaults(cmds);
     const ms = [
         ['resignation', 50, 'Stopped trying the door', '더는 문고리를 돌려보지 않는다', ['Resigned', '체념', 'Escape drops faster', '탈출 의지가 더 빨리 꺾인다', { escape: 1.3 }]],
         ['affection', 50, 'A strange attachment', '묘한 애착', ['Attached', '애착', 'Affection grows faster', '호감이 더 잘 오른다', { affection: 1.2 }]],
@@ -1222,18 +1399,39 @@ function defaultTemplate(ch, lang = 'ko', mode = 'free') {
 
 // AI가 준 판(또는 직접 고친 판)을 검사·보정
 // 명령이 바꾸는 캐릭터 상태: bound(true/false), clean('self' 스스로 씻음 / 'full' 씻겨줌), clothes(true 갈아입음)
+const CONDITION_DELTA_LABELS = { dirt: '오염', hunger: '배고픔', calm: '평정심', pain: '고통', fam: '익숙함' };
+// ── 원천(sources): 버튼이 만드는 원천값. 신판(rulesVersion 2)에서만 판정에 쓰고, 성공 시 소질·반복 보정을 거쳐 최종 수치로 한 번만 변환한다.
+// fear → 공포·굴복·반발 (Era SourceConvertFear), affection → 호감·순종 (호감 보정과 같은 경로를 지나 순종으로 한 번 변환)
+const SOURCE_KINDS = { fear: '공포', affection: '호감' };
+function normSources(c) {
+    const out = {};
+    for (const [id, v] of Object.entries(c?.sources && typeof c.sources === 'object' ? c.sources : {})) {
+        if (Object.hasOwn(SOURCE_KINDS, id) && Number.isFinite(+v) && +v > 0) out[id] = clamp(Math.round(+v), 1, 50);
+    }
+    return Object.keys(out).length ? { sources: out } : {};
+}
+// 효과(effects)와 원천(sources)을 합친 방향. 버튼 종류(다정함·폭력) 판단용
+function fxOf(cmd, id) { return (cmd?.effects?.[id] ?? 0) + (cmd?.sources?.[id] ?? 0); }
+
 function normCond(c) {
     if (!c || typeof c !== 'object') return {};
     const o = {};
     if (typeof c.bound === 'boolean') o.bound = c.bound;
     if (typeof c.full === 'boolean') o.full = c.full;
     if (typeof c.gag === 'boolean') o.gag = c.gag;
+    if (typeof c.blind === 'boolean') o.blind = c.blind;
     if (c.snack === true) o.snack = true;
     if (c.tidy === true) o.tidy = true;
     if (c.clean === 'self' || c.clean === 'full') o.clean = c.clean;
     if (c.clothes === true) o.clothes = true;
     if (c.feed === true) o.feed = true;
     if (Number.isFinite(c.soothePain) && c.soothePain > 0) o.soothePain = clamp(c.soothePain, 1, 35);
+    const deltas = {};
+    for (const key of Object.keys(CONDITION_DELTA_LABELS)) {
+        const value = c.deltas?.[key];
+        if (Number.isFinite(value) && Math.round(value)) deltas[key] = clamp(Math.round(value), -30, 30);
+    }
+    if (Object.keys(deltas).length) o.deltas = deltas;
     return Object.keys(o).length ? { cond: o } : {};
 }
 
@@ -1248,7 +1446,6 @@ function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
         title: str(b.title || base.title, 60), ...koOpt(b, 'title', 60),
         premise: str(b.premise || base.premise, 800), ...koOpt(b, 'premise', 800),
         playerRole: str(b.playerRole || base.playerRole, 120), ...koOpt(b, 'playerRole', 120),
-        ...(b.sheetMigrated ? { sheetMigrated: true } : {}),
         ...(['plain', 'strategic'].includes(b.approach) ? { approach: b.approach, approachAuto: b.approachAuto === b.approach ? b.approach : undefined } : {}),
         ...(b.charBrief ? { charBrief: str(b.charBrief, 4000) } : {}),
         ...(b.noRelation ? { noRelation: true } : {}),
@@ -1308,11 +1505,12 @@ function normalizeBoard(raw, ch, lang = 'ko', modeHint = 'free') {
         if (!t || !t.name) continue;
         out.talents.push({ name: str(t.name, 24), ...koOpt(t, 'name', 24), desc: str(t.desc, 160), ...koOpt(t, 'desc', 160), mult: fixMap(t.mult || t.effects, 0.2, 3) });
     }
-    for (const c of (Array.isArray(b.commands) ? b.commands : []).slice(0, 60)) {
-        if (!c || !c.name) continue;
+    for (const c of (Array.isArray(b.commands) ? b.commands : []).slice(0, MAX_COMMANDS)) {
+        if (!c || !c.name || REMOVED_ROOM_MOVES.has(c.name)) continue;
         const effects = fixMap(c.effects, -30, 30);
-        if (!Object.keys(effects).length) continue;
-        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, react: fixMap(c.react, -3, 3), force: !isMutualAction(c) && !!c.force, cat: catOf(c), ...normCond(c.cond), ...(c.mutual === true ? { mutual: true } : {}), ...(c.tool ? { tool: str(c.tool, 40) } : {}), ...(c.pain !== undefined || PAIN_OF[c.name] ? { pain: clamp(Math.round(num(c.pain ?? PAIN_OF[c.name], 0)), 0, 100) } : {}) });
+        const sources = normSources(c);
+        if (!Object.keys(effects).length && !sources.sources && !normCond(c.cond).cond && !(num(c.pain, 0) > 0)) continue;
+        out.commands.push({ name: str(c.name, 24), ...koOpt(c, 'name', 24), desc: str(c.desc, 140), ...koOpt(c, 'desc', 140), cost: clamp(Math.round(num(c.cost, 10)), 0, 100), require: fixMap(c.require, 0, 100), effects, ...sources, react: fixMap(c.react, -3, 3), force: !isMutualAction(c) && !!c.force, cat: catOf(c), ...normCond(c.cond), ...normalizeFollowUp(c), ...normalizeCareLevel(c), ...(c.mutual === true ? { mutual: true } : {}), ...(c.tool ? { tool: str(c.tool, 40) } : {}), ...(c.pain !== undefined || PAIN_OF[c.name] ? { pain: clamp(Math.round(num(c.pain ?? PAIN_OF[c.name], 0)), 0, 100) } : {}) });
     }
     if (out.commands.length < 1) out.commands = base.commands.filter((c) => Object.keys(c.effects).every((k) => statIds.has(k)));
     for (const m of (Array.isArray(b.milestones) ? b.milestones : []).slice(0, 12)) {
@@ -1333,7 +1531,7 @@ function newGame(ch, board, lang, personaId) {
         v: 2, charName: ch.name, avatar: ch.avatar, board, values, lang, persona: personaId,
         saveEpoch: store().saveEpoch,
         day: 1, slot: 0, stamina: 100, maxStamina: 100,
-        reached: [], log: [], memory: '', ended: false, created: Date.now(),
+        reached: [], log: [], memory: '', ended: false, created: Date.now(), tailClean: 2, rulesVersion: RULES_VER,
     };
 }
 
@@ -1419,6 +1617,7 @@ function condBlock(g) {
         `- ${name}'s energy: ${g.stamina}/${g.maxStamina} (${energyLevel(g, true)})`,
         `- Wearing: ${c.outfit || '(not described yet — decide something fitting and keep it)'}`,
         c.full ? `- Body: FULLY RESTRAINED — wrists AND ankles tied; ${name} can barely move at all, cannot walk, stand up, push away or fight back.` : '',
+        c.blind ? `- Eyes: BLINDFOLDED — ${name} cannot see anything. They react only to sounds, touch, smell and voice, cannot tell where the player is until spoken to or touched, and are tense and easily startled.` : '',
         c.gag ? `- Mouth: GAGGED — ${name} cannot speak clearly; only muffled sounds. Their dialogue must be muffled noises, eyes and body language until the gag is removed.` : '',
         confine || c.bound ? `- Hands: ${c.bound ? `BOUND — ${name}'s wrists are tied together with rope. ${name} CANNOT grab, grip, push, hit, hold things or use either hand on their own; they can only strain against the rope, twist or move their bound wrists together. This stays true until the player unties them.` : 'free'}` : '',
         confine ? `- Hygiene: ${dirtLevel(c.dirt, true)}${c.dirt >= 45 ? ` (has not washed in a while)` : ''}` : '',
@@ -1426,7 +1625,7 @@ function condBlock(g) {
         confine && g.board.temper ? `- Temperament under pressure: ${TEMPERS[g.board.temper]?.en || ''}` : '',
         g.board.warmth ? `- Toward kindness: ${WARMTHS[g.board.warmth]?.en || ''}` : '',
         confine && affTier(g) ? `- Leaning: ${affTier(g) < 0 ? 'clinging to the player out of FEAR — obedient, small and careful not to provoke them; resentment is buried under dread, not gone' : 'starting to lean on the player EMOTIONALLY — they look for the player, soften at kindness and are hurt more deeply by cruelty'}` : '',
-        confine ? `- Composure: ${calmOf(g)}/100 (${calmOf(g) <= 0 ? 'completely drained — numb, barely reacting, too exhausted to resist or even cry' : calmOf(g) < 30 ? 'broken down — shaky, close to tears, clinging to any kindness' : calmOf(g) < 60 ? 'rattled — trying to hold it together but cracks show' : 'holding together — still composed enough to think and push back'})` : '',
+        confine ? `- Composure: ${calmOf(g)}/100 (${calmOf(g) <= 0 ? (newRules(g) ? 'completely drained — numb and sluggish, barely taking anything in' : 'completely drained — numb, barely reacting, too exhausted to resist or even cry') : calmOf(g) < 30 ? (newRules(g) ? 'worn down — shaky and close to tears, running out of strength for the day' : 'broken down — shaky, close to tears, clinging to any kindness') : calmOf(g) < 60 ? 'rattled — trying to hold it together but cracks show' : 'holding together — still composed enough to think and push back'})` : '',
         confine && painOf(g) >= 10 ? `- Pain: ${painOf(g)}/100 (${painOf(g) >= 60 ? 'in severe pain from being hit — it shows in how they move, breathe and speak' : painOf(g) >= 30 ? 'hurting from being hit; bruises and soreness' : 'a little sore'})` : '',
         confine && marksText(g) ? `- Lasting marks left by these days: ${Object.entries(MARKS).filter(([id]) => markOf(g, id)).map(([id]) => `${{ pain: 'pain (their body remembers being hurt and flinches at raised hands)', submit: 'submission (something in them has given in)', hate: 'resentment (a grudge that hardens them against the player)' }[id]} LV${markOf(g, id)}/3`).join('; ')}` : '',
         confine ? `- Used to the player's touch: ${famOf(g)}/100${famOf(g) >= 40 ? ' (their body no longer flinches away from it as before, even if their heart has not caught up)' : ''}` : '',
@@ -1434,7 +1633,7 @@ function condBlock(g) {
         confine ? `- Hunger: ${hungerLevel(c.hunger, true)}${c.hunger >= 50 ? ' (has not eaten in a while — weaker and more irritable)' : ''}` : '',
     ].filter(Boolean).join('\n');
 }
-function applyCond(g, cond, refused) {
+function applyCond(g, cond, refused, notes = []) {
     if (!cond) return;
     const c = condOf(g);
     if (typeof cond.bound === 'boolean' && (!refused || cond.bound === false)) c.bound = cond.bound;
@@ -1442,6 +1641,7 @@ function applyCond(g, cond, refused) {
     if (c.full) c.bound = true;
     if (!c.bound) c.full = false;
     if (typeof cond.gag === 'boolean' && (!refused || cond.gag === false)) c.gag = cond.gag;
+    if (typeof cond.blind === 'boolean' && (!refused || cond.blind === false)) c.blind = cond.blind;
     if (refused) return;
     if (cond.clean) c.dirt = 0;
     if (cond.soothePain) c.pain = Math.max(0, (c.pain || 0) - cond.soothePain);
@@ -1452,6 +1652,18 @@ function applyCond(g, cond, refused) {
     if (cond.snack) c.hunger = Math.max(0, c.hunger - 30);
     if (cond.tidy) c.dirt = Math.max(0, c.dirt - 20);
     if (cond.clothes) { c.outfit = 'a clean change of clothes the player just brought (describe it)'; c.outfit_ko = '플레이어가 가져온 깨끗한 옷'; }
+    if (g.board.mode === 'confine' && cond.deltas) {
+        for (const key of Object.keys(CONDITION_DELTA_LABELS)) {
+            const delta = cond.deltas[key];
+            if (!delta || (key === 'hunger' && owns('meals')) || (key === 'dirt' && owns('hygiene'))) continue;
+            const before = key === 'calm' ? calmOf(g) : (c[key] ?? 0);
+            if (key === 'calm') setCalm(g, before + delta);
+            else c[key] = clamp(before + delta, 0, 100);
+            if (key === 'fam' && c.fam > before) g.touchedToday = true;
+            const change = c[key] - before;
+            if (change) notes.push(`${CONDITION_DELTA_LABELS[key]} ${change > 0 ? '+' : ''}${change}`);
+        }
+    }
     return eat;
 }
 function condSide(g) {
@@ -1463,13 +1675,14 @@ function condSide(g) {
     ];
     const extras = [
         c.gag ? ['입', '재갈'] : null,
+        c.blind ? ['눈', '눈가리개'] : null,
         confine && affTier(g) ? ['기댐', AFF_TIER_KO[affTier(g)]] : null,
         confine && marksText(g) ? ['각인', marksText(g)] : null,
         confine && RELATION_TRAITS[g.relationshipTrait] ? ['관계 소질', RELATION_TRAITS[g.relationshipTrait].ko] : null,
         g.board.temper || g.board.warmth ? ['성향', [ confine && g.board.temper ? TEMPERS[g.board.temper]?.ko : '', g.board.warmth ? WARMTHS[g.board.warmth]?.ko : ''].filter(Boolean).join(' · ')] : null,
     ].filter(Boolean);
     const warning = {
-        입: true, 각인: true,
+        입: true, 눈: true, 각인: true,
         고통: painOf(g) >= 30, 평정심: confine && calmOf(g) < 30,
     };
     const cell = ([label, value, number]) => `<div class="tdc-cond-cell${warning[label] ? ' warn' : ''}" title="${esc([label, value, number].filter(v => v != null).join(' '))}">
@@ -1517,12 +1730,14 @@ const CONTROL_RESPONSES = {
 };
 
 function unilateralControl(g, cmd) {
+    if (cmd.forceFromToggle && !cmd.wasForce) return !roomOnlyAction(g, cmd);
     return g.board.mode === 'confine' && cmd.force && !isMutualAction(cmd) &&
         ['control', 'violence'].includes(catOf(cmd)) &&
-        ((cmd.effects?.fear ?? 0) > 0 || (cmd.effects?.wariness ?? 0) > 0 || (cmd.effects?.affection ?? 0) < 0);
+        (fxOf(cmd, 'fear') > 0 || (cmd.effects?.wariness ?? 0) > 0 || (cmd.effects?.affection ?? 0) < 0);
 }
 
 function verbalControl(g, cmd) {
+    if (cmd?.forceFromToggle && !cmd.wasForce) return !roomOnlyAction(g, cmd);
     return !!cmd && unilateralControl(g, cmd) && catOf(cmd) === 'control' &&
         (!isViolent(cmd) || cmd.name === 'Intimidate') && !['Leave them alone', 'Silent treatment'].includes(cmd.name) &&
         !cmd.cond?.bound && !cmd.cond?.full && !cmd.cond?.gag;
@@ -1535,9 +1750,10 @@ function forceResistanceFactor(g) {
 }
 
 function controlResistanceChance(g, score) {
+    const caution = has(g, 'wariness') ? val(g, 'wariness') : val(g, 'stress');
     return clamp(0.30 - val(g, 'affection') / 260 + val(g, 'resentment') / 260 +
-        val(g, 'wariness') / 430 - val(g, 'obedience') / 400 - score / 400 +
-        (g.board.temper === 'defiant' ? 0.08 : 0), 0.05, 0.9) * forceResistanceFactor(g);
+        caution / 430 - val(g, 'obedience') / 400 - score / 400 +
+        (g.board.temper === 'defiant' ? 0.08 : 0), 0.05, 0.9) * forceResistanceFactor(g) * (newRules(g) ? NEW_REFUSE_K : 1);
 }
 
 function controlResponse(g, score, cmd) {
@@ -1560,6 +1776,7 @@ function explicitForce(text) {
 }
 
 function resolveForce(g, cmd, writtenAction = '') {
+    if (cmd.forceFromToggle) return cmd;
     if (isMutualAction(cmd)) return cmd.force ? { ...cmd, force: false } : cmd;
     if (cmd.item || roomOnlyAction(g, cmd) || TOOL_UNDO.includes(cmd.name)) return cmd;
     if (!cmd.force && [writtenAction, cmd.name, cmd.name_ko, cmd.desc, cmd.desc_ko].some(explicitForce)) {
@@ -1568,12 +1785,17 @@ function resolveForce(g, cmd, writtenAction = '') {
     return cmd;
 }
 
+function buttonCommand(g, original) {
+    const cmd = resolveForce(g, original);
+    return drafts.forceNext && newRules(g) ? { ...cmd, force: true, forceFromToggle: true, wasForce: !!cmd.force } : cmd;
+}
+
 function spicyLocked(c) {
-    return !!c && !store().spicy && (isViolent(c) || catOf(c) === 'violence' ||
+    return !!c && !store().spicy && ((isViolent(c) && (!c.forceFromToggle || c.wasForce)) || catOf(c) === 'violence' || c.name === 'Blindfold them' ||
         (catOf(c) === 'touch' && !EVERYDAY_TOUCH.has(c.name)));
 }
-function isViolent(cmd) { return !!cmd?.force && (cmd.effects?.fear ?? 0) >= 7 && (cmd.effects?.affection ?? 0) < 0; }
-function isKind(cmd) { return !!cmd && !cmd.force && ((cmd.effects?.affection ?? 0) > 0 || (cmd.effects?.comfort ?? 0) > 0); }
+function isViolent(cmd) { return !!cmd?.force && fxOf(cmd, 'fear') >= 7 && (cmd.effects?.affection ?? 0) < 0; }
+function isKind(cmd) { return !!cmd && !cmd.force && (fxOf(cmd, 'affection') > 0 || (cmd.effects?.comfort ?? 0) > 0); }
 function addD(d, id, n) { d[id] = (d[id] || 0) + n; }
 // 연동으로 오르는 좋은 수치(체념·호감 등)도 높을수록 덜 오름
 function damp(g, d) {
@@ -1662,7 +1884,6 @@ async function ensureTraits(g, ch) {
 // 다정한 행동의 호감 효과 조정: 마음 여는 정도 · 경계 · 같은 행동 반복 · 돌봄 상태
 function kindShift(g, cmd, deltas, refused) {
     const notes = [];
-    if (!refused && cmd.name === 'Apologize') g.apologizedToday = true;
     const used = (g.used ||= {})[cmd.name] || 0;
     g.used[cmd.name] = used + 1;
     // 같은 행동을 하루에 반복하면 (다정하든 무섭든) 효과가 줄어듦. 방 보안은 그대로
@@ -1676,15 +1897,8 @@ function kindShift(g, cmd, deltas, refused) {
         const mp = markOf(g, 'pain'), ms = markOf(g, 'submit'), mh = markOf(g, 'hate');
         const up = (id, k) => { if (deltas[id] > 0 && k !== 1) deltas[id] = Math.round(deltas[id] * k) || 1; };
         if (isViolent(cmd) && mp) up('fear', 1 + 0.15 * mp); // 아픔을 기억하는 몸
-        const cv = calmOf(g);
-        if (cmd.force && (cmd.effects?.fear ?? 0) > 0 && cv >= 70) { // 아직 버틸 힘이 있음
-            for (const id of ['fear', 'resignation']) if (deltas[id] > 0) deltas[id] = Math.round(deltas[id] * 0.75) || 1;
-            notes.push('평정심으로 버팀');
-        }
-        // 심신이 흔들릴수록 공포·체념이 잘 스며듦: 흔들림 ×1.1 · 무너짐 ×1.25/×1.4 · 탈진 ×1.4/×1.6
-        if (cv <= 0) { up('fear', 1.4); up('resignation', 1.6); notes.push('탈진해서 버틸 힘이 없음'); }
-        else if (cv < 30) { up('fear', 1.25); up('resignation', 1.4); }
-        else if (cv < 60) { up('fear', 1.1); up('resignation', 1.1); }
+        // 평정심은 Dura 기력처럼 하루치 버틸 힘이다. 낮다고 공포·굴복이 더 잘 쌓이지 않고(구슬이 계산), 0이면 복종·욕정 원천이 절반
+        if (calmOf(g) <= 0) notes.push('탈진해서 아무것도 제대로 못 받아들임');
         if (painOf(g) >= 45) up('resignation', 1.2); // 아픈 몸은 쉽게 꺾임
         if (ms) up('resignation', 1 + 0.15 * ms);
         if (mh) up('wariness', 1 + 0.1 * mh);
@@ -1697,12 +1911,11 @@ function kindShift(g, cmd, deltas, refused) {
             if (deltas.wariness > 0) deltas.wariness = Math.round(deltas.wariness * 0.8);
             if (cmd.force && !isViolent(cmd) && deltas.affection < 0) deltas.affection = Math.round(deltas.affection * 1.3); // 애매한 압박은 더 아래로 (관성, 약하게)
             notes.push('공포에 기댐');
-        } else if (at > 0 && val(g, 'affection') < HEART_WALL && !cmd.force && !(cmd.effects?.affection) && Math.random() < 0.3) { // 마음에 기댐: 별것 아닌 일에도 조금씩 (관성, 약하게)
+        } else if (at > 0 && !cmd.force && !(cmd.effects?.affection) && Math.random() < 0.3) { // 마음에 기댐: 별것 아닌 일에도 조금씩 (관성, 약하게)
             deltas.affection = (deltas.affection || 0) + STEP; notes.push('마음에 기댐');
         }
     }
     if (g.board.mode === 'confine' && !refused) {
-        if (cmd.item) g.giftToday = true;
         // 탈출 의지: 다정한 행동이 바깥 생각을 일깨우기도 하지만, 마음이 기울면 오히려 남고 싶어짐
         if (deltas.escape > 0 && !cmd.force) {
             const a = val(g, 'affection');
@@ -1711,12 +1924,12 @@ function kindShift(g, cmd, deltas, refused) {
         }
     }
     // 스킨십은 사이에 따라 호감이 크게 갈림: 호감 30 미만에서 성공하면 오르는 호감 ×0.5, 거절당하면 깎이는 호감 ×1.5
-    // 호감 50 이상(마음의 벽 아래)에서는 오르는 호감 ×1~1.5 (50 → ×1, 60 → ×1.5)
+    // 호감 50부터 60 사이에 성공 시 보정이 ×1에서 ×1.5까지 오르고 이후 유지된다.
     if (g.board.mode === 'confine' && catOf(cmd) === 'touch' && deltas.affection) {
         const a = val(g, 'affection');
         if (refused && deltas.affection < 0 && a < 30) { deltas.affection = Math.round(deltas.affection * 1.5); notes.push('싫은 손길이라 더 정떨어짐'); }
         else if (!refused && deltas.affection > 0) {
-            const tk = a < 30 ? 0.5 : a >= 50 && a < HEART_WALL ? 1 + clamp((a - 50) / (HEART_WALL - 50), 0, 1) * 0.5 : 1; // 벽 위로는 아이템 몫
+            const tk = a < 30 ? 0.5 : 1 + clamp((a - 50) / 10, 0, 1) * 0.5;
             if (tk !== 1) { deltas.affection = deltas.affection * tk; if (tk < 1) notes.push('마음이 안 따라와서 덜 와닿음'); }
         }
     }
@@ -1742,22 +1955,27 @@ function kindShift(g, cmd, deltas, refused) {
     if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
     // 체념할수록 다정함에 기대게 됨: 체념 30 → ×1.2, 60 → ×1.4, 90 → ×1.6
     if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
-    if (affTier(g) > 0 && (cmd.item || val(g, 'affection') < HEART_WALL)) { k *= 1.2; notes.push('마음에 기댐'); } // 벽 위로는 아이템만
-    // 호감 60부터 일반 행동으로 얻는 호감이 작아짐
-    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= HEART_WALL) { k *= 0.04; notes.push('마음의 벽'); }
+    if (affTier(g) > 0) { k *= 1.2; notes.push('마음에 기댐'); }
     // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
-    if (g.board.mode === 'confine' && calmOf(g) < 30 && calmOf(g) > 0) { k *= 1.25; notes.push('무너져서 다정함에 기댐'); }
-    if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); notes.push('반발 각인'); } // 원망이 새겨져 다정함이 덜 와닿음
+    if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); } // 원망이 새겨져 다정함이 덜 와닿음
     if (g.board.mode === 'confine' && cmd.item) {
         const given = g.acceptedGifts ?? 0;
         g.acceptedGifts = given + 1;
         k *= given < 3 ? 1.22 : Math.pow(0.12, given - 2);
         if (given >= 3) notes.push('선물에 익숙해져 호감 효과 감소');
     }
+    if (g.board.mode === 'confine' && !cmd.item && deltas.affection > 0) deltas.affection += obedienceLevel(g);
     for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.floor(deltas[id] * k + Math.random());
+    if (g.board.mode === 'confine' && !cmd.item && deltas.affection > 0) {
+        // eraDura/Aran: 정애(원천)는 그대로 복종으로 바뀌고, 호감도 자체는 순종 레벨을 따라 오른다(반항적 −1).
+        // 순종이 낮으면 다정함이 마음까지 잘 안 닿고, 말을 듣기 시작하면 빨리 열린다
+        const lv = clamp(obedienceLevel(g) - (g.board.temper === 'defiant' ? 1 : 0), 0, 5);
+        deltas.careSource = deltas.affection;
+        deltas.affection = Math.floor(deltas.affection * AFF_BY_OBEDIENCE[lv] + Math.random());
+    }
     if (g.board.mode === 'confine' && deltas.affection > 0) {
         const c = condOf(g);
-        if (c.hunger < 20 && c.dirt < 20 && !g.caredToday && val(g, 'affection') < HEART_WALL) { deltas.affection += 2; g.caredToday = true; notes.push('보살핌 받는 느낌'); } // 하루 한 번
+        if (c.hunger < 20 && c.dirt < 20 && !g.caredToday) { deltas.affection += 2; g.caredToday = true; notes.push('보살핌 받는 느낌'); } // 하루 한 번
     }
     g.kindToday = true;
     return notes;
@@ -1776,32 +1994,30 @@ function temperShift(g, deltas) {
     else m('escape', 0.7);
 }
 
-// 공포가 체념으로 바뀌는 정도: 겁많음 1.5 · 보통 1 · 침착함 0.7 · 반항적 0.5
-function temperFearK(g) { return { timid: 1.5, stoic: 0.7, defiant: 0.5 }[g.board.temper] ?? 1; }
-
 // 행동 직후 연동: { deltas, notes[] }
 // Apply once after the base result. Explicit custom effects override automatic changes.
 function relationshipDrift(g, cmd, refused, d) {
     const shift = (id, amount) => {
         if (has(g, id) && cmd.effects?.[id] == null) addD(d, id, amount);
     };
-    const resistance = val(g, 'resentment');
     if (refused || isViolent(cmd)) {
         const factor = { defiant: 1.5, timid: 0.5, stoic: 1.2 }[g.board.temper] ?? 1;
-        shift('resentment', Math.round((refused ? 4 : 8) * factor));
+        // 감금 모드에서 성공한 위협은 공포 원천 변환(Dura SourceConvertFear)이 반발을 이미 만든다. 겹쳐 넣지 않음
+        const converted = !refused && g.board.mode === 'confine' && fxOf(cmd, 'fear') > 0;
+        if (!converted) shift('resentment', Math.round((refused ? 4 : 8) * factor));
         shift('obedience', -3);
         shift('attraction', -5);
         return;
     }
-    if (cmd.force || cmd.item || !isKind(cmd)) return;
+    if (cmd.force || cmd.item) return;
+    if (!isKind(cmd)) return;
     const category = catOf(cmd);
     if (category === 'touch') return;
     shift('resentment', cmd.name === 'Apologize' ? -8 : -3);
-    if (resistance < 40 && val(g,'fear') < 50) shift('obedience', 2);
     if (category !== 'together' && category !== 'talk') return;
     shift('desire', 2);
     if (g.board.mode === 'free' && isAdult({ avatar: g.avatar }) && val(g,'affection') >= 40 &&
-        val(g,'trust') >= 40 && resistance < 30 && val(g,'stress') < 50) {
+        val(g,'trust') >= 40 && val(g, 'resentment') < 30 && val(g,'stress') < 50) {
         shift('attraction', 2 + Math.floor(val(g,'desire') / 25));
     }
 }
@@ -1812,11 +2028,15 @@ function actionDrift(g, cmd, refused) {
     if (g.board.mode === 'confine') {
         g.fearMark = Math.max(g.fearMark || 0, val(g, 'fear'));
         if (!refused || cmd.force) {
-            const fe = cmd.effects?.fear ?? 0;
+            const fe = fxOf(cmd, 'fear');
             if (cmd.force && fe > 0) setCalm(g, calmOf(g) - (Math.round(fe * 0.35) + (painOf(g) >= 45 ? 1 : 0)) * STEP); // 위협·폭력·방치·결박
             else if (isKind(cmd) && scaredOnce(g) && val(g, 'fear') >= 20) { // 겁주던 사람이 다정하게 굴면 오히려 마음이 흔들림
                 setCalm(g, Math.max(Math.min(calmOf(g), 5), calmOf(g) - 6 * STEP)); notes.push('무섭던 사람의 다정함에 흔들림'); // 무너지게는 해도 탈진까지는 안 감
-            } else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75) * STEP); // 달래기·책·담요 등
+            } else if (isKind(cmd)) { // 다정한 행동은 평정심을 조금 회복. 공포를 덜어 주는 행동(달래기·담요 등)은 더 많이
+                const before = calmOf(g);
+                setCalm(g, before + Math.max(KIND_CALM, Math.round(-Math.min(fe, 0) * 0.75)) * STEP);
+                if (calmOf(g) > before) notes.push(`평정심 +${calmOf(g) - before}`);
+            }
         }
         const hurt = cmd.pain ?? PAIN_OF[cmd.name] ?? 0; // 명령 JSON의 pain이 우선
         if (hurt > 0 && !refused) {
@@ -1824,6 +2044,10 @@ function actionDrift(g, cmd, refused) {
             if (p >= 25) { addD(d, 'fear', 2); notes.push('아픈 데를 또 맞아 겁에 질림'); }
             if (p >= 45 && !['defiant', 'stoic'].includes(g.board.temper)) { addD(d, 'resignation', 1); notes.push('아파서 저항할 힘이 없음'); }
             c.pain = clamp(p + Math.round(hurt * (1 + 0.1 * markOf(g, 'pain'))), 0, 100);
+        }
+        if (condOf(g).blind && cmd.name !== 'Blindfold them' && cmd.name !== 'Remove the blindfold') { // 원작 아이마스크 장착 중: 행동마다 기력 소모
+            const before = calmOf(g); setCalm(g, before - BLIND_CALM);
+            if (calmOf(g) < before) notes.push(`앞이 안 보여 불안함 (평정심 -${before - calmOf(g)})`);
         }
         if (cmd.name === 'Tend to their wounds' && !refused) setCalm(g, calmOf(g) + 5 * STEP); // 돌봐 주면 조금 진정
         if (cmd.name === 'Tend to their wounds' && !refused && painOf(g) > 0) {
@@ -1849,10 +2073,7 @@ function actionDrift(g, cmd, refused) {
             if (f >= 50 && val(g, 'affection') < 40) { addD(d, 'resignation', 1); notes.push('마음보다 몸이 먼저 익숙해짐'); }
         }
         if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
-        // 공포가 클수록 행동마다 체념으로 바뀜: 공포 80+ → +1, 95+ → +2 (성향 배율)
-        const f = val(g, 'fear'), conv = f >= 95 ? 2 : f >= 80 ? 1 : 0;
-        if (conv) { addD(d, 'resignation', Math.max(1, Math.round(conv * temperFearK(g)))); if (conv >= 2) notes.push('겁에 질려 체념'); }
-        for (const k of Object.keys(d)) if (!(k === 'affection' && d[k] > 0 && val(g, 'affection') >= HEART_WALL)) d[k] *= STEP; // 행동 한 번의 무게 (마음의 벽 위 호감은 그대로)
+        for (const k of Object.keys(d)) d[k] *= STEP; // 행동 한 번의 무게
     } else {
         if (isKind(cmd) && !refused && val(g, 'stress') >= 60) { addD(d, 'comfort', 2); addD(d, 'stress', -2); notes.push('지쳐 있던 차에 위로'); }
         if (refused && has(g, 'stress')) { addD(d, 'stress', 2); notes.push('거절당해 어색함'); }
@@ -1865,6 +2086,7 @@ function actionDrift(g, cmd, refused) {
 
 // 밤사이 연동 (하루 마치기 때): { deltas, notes[] }
 function nightDrift(g) {
+    if (!newRules(g)) return nightDriftV1(g);
     const eveningPain = painOf(g);
     const d = {}, notes = [];
     if (g.board.mode === 'confine') {
@@ -1879,11 +2101,8 @@ function nightDrift(g) {
         // 안 때리고 챙겨준 날은 마음이 조금 누그러짐
         if (g.kindToday && !beaten) { addD(d, 'escape', -2); if (fed) addD(d, 'wariness', -1); }
         if (g.board.temper === 'defiant' && beaten && val(g, 'resignation') < 50) { addD(d, 'escape', 2); notes.push('분해서 잠을 못 이룸'); }
-        // 밤사이 공포 → 체념: 공포 50 → +1, 80 → +2, 100 → +2~3 (성향 배율)
-        if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 40) / 25) * temperFearK(g)))); notes.push('공포가 체념으로'); }
         // 체념이 쌓일수록 탈출 의지가 꺾임: 체념 20마다 -1
         if (val(g, 'resignation') >= 20) addD(d, 'escape', -Math.floor(val(g, 'resignation') / 20));
-        if (val(g, 'affection') >= 30) addD(d, 'resignation', 1);
         if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
         if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
         if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
@@ -1892,18 +2111,7 @@ function nightDrift(g) {
             if (!['defiant', 'stoic'].includes(g.board.temper)) addD(d, 'resignation', 2);
             notes.push('아파서 밤새 웅크림');
         }
-        {   // 평정심: 푹 잔 밤은 회복, 굶주림·더러움·결박·고통은 깎음
-            let dc = beaten ? 3 : 6;
-            if (fed && clean && !c.bound && !beaten) dc += 6;
-            if (c.hunger >= 75) dc -= 4;
-            if (c.dirt >= 70) dc -= 4;
-            if (c.bound) dc -= 4;
-            if (painOf(g) >= 35) dc -= 4;
-            if (owns('bed')) dc += 3;
-            if (scaredOnce(g) && val(g, 'fear') >= 20 && dc > 0) { dc = Math.floor(dc / 3); notes.push('뒤숭숭해서 잠을 설침'); } // 겁주던 사람이 잘해 주니 마음이 더 어지러움
-            if (calmOf(g) < 30) { addD(d, 'resignation', 1); notes.push('마음이 무너져 체념'); }
-            setCalm(g, calmOf(g) + dc - Math.ceil((g.day || 1) / 3)); // 갇혀 있는 하루하루가 조금씩 깎음
-        }
+        setCalm(g, calmCap(g)); // 평정심 (Dura 기력): 자고 나면 최대치까지 다시 참
         if (c.pain) c.pain = Math.max(0, c.pain - PAIN_NIGHT);
         if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
         g.touchedToday = false;
@@ -1917,27 +2125,21 @@ function nightDrift(g) {
     if (g.board.mode === 'confine') {
         const ms = markOf(g, 'submit'), mh = markOf(g, 'hate');
         if (ms) addD(d, 'escape', -ms);
-        if (mh >= 2) { addD(d, 'escape', mh - 1); notes.push('반발 각인이 쑤심'); }
+        if (mh >= 2) addD(d, 'escape', mh - 1);
         // 오늘 하루 흔들린 만큼 각인 판정
         const s0 = dayStartSnap(g), v = (id) => val(g, id);
         const today = {
             pain: eveningPain,
             submit: v('resignation') - (s0.resignation ?? 0),
-            hate: Math.max(g.controlBacklash ?? 0, ((s0.affection ?? 0) - v('affection')) + (v('wariness') - (s0.wariness ?? 0))),
+            hate: Math.max(g.controlBacklash ?? 0, g.controlBacklashTotal ?? 0,
+                (s0.affection ?? 0) - v('affection') + v('wariness') - (s0.wariness ?? 0)),
         };
         g.marks ||= {};
         const t = g.board.temper;
-        // 반발 각인 풀기: 안 때리고 다정했고 잘 먹고 깨끗했던 날이 쌓이면 한 단계씩 풀림. 사과·선물을 한 날은 더 빨리
-        if (g.marks.hate) {
-            if (g.violence > 0 || today.hate >= 10) g.forgive = 0; // 또 상처받음
-            else if (g.kindToday && condOf(g).hunger < 75 && condOf(g).dirt < 70) {
-                const extra = (g.apologizedToday ? 1 : 0) + (g.giftToday ? 1 : 0);
-                g.forgive = (g.forgive || 0) + 1 + extra;
-                if (g.forgive >= HATE_FORGIVE) {
-                    g.marks.hate--; g.forgive = 0;
-                    notes.push(g.marks.hate ? `반발 각인이 조금 풀림 (LV${g.marks.hate})` : '반발 각인이 풀림');
-                } else notes.push(`응어리가 풀리는 중 (${g.forgive}/${HATE_FORGIVE})`);
-            }
+        const ease = HATE_EASE[mh];
+        if (ease && !g.violence && today.hate < MARKS.hate.at[0] && v('obedience') >= ease.obedience && v('resignation') >= ease.resignation) {
+            g.marks.hate--;
+            notes.push(g.marks.hate ? `반발 각인이 조금 풀림 (LV${g.marks.hate})` : '반발 각인이 풀림');
         }
         for (const [id, m] of Object.entries(MARKS)) {
             const k = id === 'submit' && t === 'timid' ? 0.8 : 1; // 겁많음은 굴복이 잘 새겨짐 (반항적은 원래 경계가 더 올라 반발이 저절로 잘 새겨짐)
@@ -1957,13 +2159,13 @@ function nightDrift(g) {
     if (has(g, 'attraction')) addD(d, 'attraction', -4);
     if (has(g, 'resentment') && !g.violence) addD(d, 'resentment', g.kindToday ? -5 : -2);
     if (val(g, 'resentment') >= 60) {
-        addD(d, 'obedience', -4);
+        if (g.board.mode === 'free') addD(d, 'obedience', -4);
         addD(d, g.board.mode === 'free' ? 'stress' : 'wariness', 2);
-        notes.push('반발이 남아 긴장함');
     }
     g.dayStart = null;
     delete g.controlBacklash;
-    g.violence = 0; g.used = {}; g.apologizedToday = false; g.giftToday = false; g.kindToday = false; g.caredToday = false;
+    delete g.controlBacklashTotal;
+    g.violence = 0; g.used = {}; g.kindToday = false; g.caredToday = false;
     for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
     damp(g, d);
     return { deltas: d, notes };
@@ -1974,6 +2176,79 @@ function mergeChanges(a, b) {
     const out = a.map((x) => ({ ...x }));
     for (const x of b) { const y = out.find((z) => z.id === x.id); if (y) y.after = x.after; else out.push({ ...x }); }
     return out.filter((x) => x.after !== x.before);
+}
+
+// direct: 수치 상한(100)·체감과 상관없이 원천으로 셀 양 (원작 원천은 그날만 쓰는 값이라 상한이 없다)
+function recordJewelChanges(g, changes, cooperation = 0, touch = 0, direct = {}) {
+    if (g.board.mode !== 'confine') return;
+    const sources = g.jewelSources ||= {};
+    let lust = 0;
+    for (const [id, amount] of Object.entries(direct)) if (amount > 0 && !changes.some(x => x.id === id)) changes = [...changes, { id, before: 0, after: 0 }];
+    for (const { id, before, after } of changes) {
+        const rise = Math.max(after - before, direct[id] ?? 0);
+        if (rise <= 0) continue;
+        if (id !== 'obedience' && JEWEL_SOURCE_IDS.includes(id)) sources[id] = (sources[id] ?? 0) + rise * 100 * JEWEL_SCALE * (id === 'resentment' ? RESENT_JEWEL_K : 1);
+        else if (LUST_STATS.includes(id)) lust += rise * 100 * JEWEL_SCALE * LUST_STAT_K;
+    }
+    if (touch > 0) lust += touch * LUST_TOUCH * JEWEL_SCALE * LUST_BY_DESIRE[clamp(Math.floor(val(g, 'desire') / 20), 0, 5)];
+    const drained = calmOf(g) <= 0 ? 0.5 : 1; // Dura 기력 0: 복종·욕정 원천 절반
+    if (lust > 0) sources.lust = (sources.lust ?? 0) + lust * (LUST_TEMPER_K[g.board.temper] ?? 1) * drained;
+    if (cooperation > 0) sources.obedience = (sources.obedience ?? 0) + cooperation * 100 * JEWEL_SCALE * drained;
+}
+
+function settleJewels(g) {
+    if (!g.jewelSources) return;
+    for (const id of JEWEL_SOURCE_IDS) {
+        const tier = JEWEL_LEVELS.findLastIndex(min => (g.jewelSources[id] ?? 0) >= min);
+        if (tier < 0) continue;
+        const jewels = g.jewels ||= {};
+        jewels[id] = (jewels[id] ?? 0) + JEWEL_YIELDS[tier];
+    }
+    delete g.jewelSources;
+    if (!g.jewels?.resentment) return;
+    for (const group of [['obedience', 'lust', 'resignation'], ['fear']]) {
+        const have = group.filter(id => g.jewels[id] > 0);
+        while (have.length && g.jewels.resentment > 0) {
+            const i = Math.floor(Math.random() * have.length);
+            const id = have[i];
+            const loss = Math.min(g.jewels[id], Math.max(1, Math.floor(g.jewels.resentment / 2)));
+            g.jewels[id] -= loss;
+            g.jewels.resentment -= loss;
+            if (!g.jewels[id]) have.splice(i, 1);
+        }
+    }
+    // 원작은 반발 구슬이 거의 그대로 남지만, 10일 판에서 첫날 반발 하나로 끝까지 막히지 않게 남은 반발 구슬은 밤마다 반으로 줄인다.
+    g.jewels.resentment = Math.floor(g.jewels.resentment / 2);
+}
+
+function obedienceLevel(g) { return clamp(Math.floor(val(g, 'obedience') / 20), 0, 5); }
+
+function obedienceUpgrade(g, id) {
+    const level = obedienceLevel(g);
+    const costs = id === 'fear' && g.board.temper === 'timid' ? [1, 10, 50, 600, 3000] : OBEDIENCE_JEWELS[id]?.cost;
+    const base = costs?.[level];
+    if (base == null) return { next: (level + 1) * 20, cost: undefined };
+    let k = OBEDIENCE_TEMPER_K[g.board.temper]?.[id] ?? 1;
+    if (id === 'obedience' && g.romanticAffection) k *= 0.5; // 연모: 복종 구슬 절반
+    return { next: (level + 1) * 20, cost: Math.floor(base * k) };
+}
+
+function settleObedience(g) {
+    if (g.board.mode !== 'confine' || !has(g, 'obedience') || !g.jewels) return null;
+    const ids = ['obedience', 'lust', 'fear', 'resignation'];
+    for (const id of ids) {
+        const { next, cost } = obedienceUpgrade(g, id);
+        if (cost == null || (g.jewels[id] ?? 0) < cost) continue;
+        g.jewels[id] -= cost;
+        return applyDeltas(g, { obedience: next - val(g, 'obedience') });
+    }
+    // 원작은 한 종류로만 내지만, 이 게임은 하루 행동이 적어 여러 길로 키우면 어느 구슬도 모자란다.
+    // 각 구슬을 그 레벨 비용 대비 비율로 합쳐 100%가 되면 올리고, 쓴 비율만큼 나눠서 뺀다.
+    const parts = ids.map(id => ({ id, ...obedienceUpgrade(g, id) })).filter(x => x.cost > 0 && (g.jewels[x.id] ?? 0) > 0);
+    const total = parts.reduce((a, x) => a + g.jewels[x.id] / x.cost, 0);
+    if (!parts.length || total < 1) return null;
+    for (const x of parts) g.jewels[x.id] = Math.floor(g.jewels[x.id] * (1 - 1 / total));
+    return applyDeltas(g, { obedience: parts[0].next - val(g, 'obedience') });
 }
 
 // 명령이 지금 수치에서 얼마나 먹히는지: score -50(전혀 안 먹힘) ~ +50(아주 잘 먹힘)
@@ -2030,11 +2305,17 @@ function commandOdds(g, cmd) {
     const lockRefuse = shortfall > 0 ? clamp(0.3 + shortfall / 40, 0.3, 0.95) : 0;
     const relationship = isMutualAction(cmd) ? val(g, 'affection') / 500 : 0;
     let moodRefuse = cmd.force ? 0 : clamp(0.12 - score / 130 - relationship, 0, 0.6);
-    if (moodRefuse && g.board.mode === 'confine' && scaredOnce(g)) moodRefuse *= (1 - clamp(val(g, 'fear'), 0, 100) / 200) * (calmOf(g) < 30 ? 0.8 : 1); // 한 번 크게 겁먹은 상대는 무서워서 잘 못 뿌리침
+    if (moodRefuse && g.board.mode === 'confine' && scaredOnce(g)) moodRefuse *= (1 - clamp(val(g, 'fear'), 0, 100) / 200) * (!newRules(g) && calmOf(g) < 30 ? 0.8 : 1); // 한 번 크게 겁먹은 상대는 무서워서 잘 못 뿌리침
     if (moodRefuse && affTier(g) > 0) moodRefuse *= 0.7; // 마음에 기댄 상대는 잘 받아줌
     if (!cmd.force && g.board.mode === 'confine') {
         if (cmd.name === 'Simple meal') moodRefuse = Math.max(0, moodRefuse - 0.05);
         if (cmd.name === 'Bring a meal' && condOf(g).hunger >= 50) moodRefuse = Math.max(0, moodRefuse - 0.10);
+        // 신판: 배가 고플수록 먹을 것을 거절하기 어렵다 (배고픔 ×0.6 · 굶주림 ×0.3)
+        if (newRules(g) && (cmd.cond?.feed || cmd.cond?.snack) && !owns('meals')) {
+            const h = condOf(g).hunger;
+            if (h >= 75) moodRefuse *= 0.3;
+            else if (h >= 50) moodRefuse *= 0.6;
+        }
     }
     if (!cmd.force && !cmd.item && ['talk','together'].includes(catOf(cmd))) {
         let personality = 0;
@@ -2048,7 +2329,7 @@ function commandOdds(g, cmd) {
         moodRefuse = clamp(moodRefuse + val(g,'resentment') / 500 - val(g,'obedience') / 1000 + personality, 0, 0.85);
     }
     const markK = g.board.mode === 'confine' ? (1 - 0.1 * markOf(g, 'submit')) : 1;
-    const refuse = clamp((1 - (1 - lockRefuse) * (1 - moodRefuse)) * markK, 0, 0.97) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1) * (cmd.force ? forceResistanceFactor(g) : 1);
+    const refuse = clamp((1 - (1 - lockRefuse) * (1 - moodRefuse)) * markK, 0, 0.97) * restraintK(g, cmd) * famK(g, cmd) * (cmd.item ? 0.5 : 1) * (cmd.force ? forceResistanceFactor(g) : 1) * (newRules(g) ? NEW_REFUSE_K : 1);
     const crit = clamp(0.05 + score / 300, 0.02, 0.22);
     const mult = clamp(1 + score / 100, 0.6, 1.5);
     return { score, refuse, crit, mult };
@@ -2071,12 +2352,15 @@ function expectRange(g, cmd, odds = commandOdds(g, cmd)) {
             if (id !== g.board.escape?.guard && !cmd.item) d *= (g.board.mode === 'confine' ? PACE : 0.5) * (id === 'resignation' ? 0.7 : id === 'affection' && d > 0 ? AFF_UP : 1); // 10일 동안 천천히 쌓이도록 전체 속도 (체념은 더 천천히). 아이템은 그대로
             if (d > 0 && !negIds.has(id)) d *= 1 - Math.max(0, g.values[id] ?? 0) / 160;
             else if (d > 0 && negIds.has(id) && id !== g.board.escape?.guard) d *= 1 - Math.max(0, g.values[id] ?? 0) / 150; // 공포 같은 것도 끝으로 갈수록 덜 오름
+            if (id === 'affection' && d > 0 && newRules(g) && g.board.mode === 'confine' && !cmd.item && isKind(cmd))
+                d *= AFF_BY_OBEDIENCE[clamp(obedienceLevel(g) - (g.board.temper === 'defiant' ? 1 : 0), 0, 5)];
             return Math.round(d) || Math.sign(base);
         };
         const a = one(0.7), b = one(1.3);
         const lo = Math.min(a, b), hi = Math.max(a, b);
         const sg = (v) => (v > 0 ? `+${v}` : `${v}`);
-        return `${statKoName(g.board, id)}${lo === hi ? sg(lo) : `${sg(lo)}~${hi > 0 ? hi : hi}`}`;
+        if (g.board.mode === 'confine' && id === 'obedience') return '';
+        return `${statKoName(g.board, id)}${lo === hi ? sg(lo) : `${sg(lo)}~${hi}`}`;
     }).join(' ');
 }
 
@@ -2109,7 +2393,45 @@ function rollCommand(g, cmd) {
             deltas[id] = Math.round(d) || Math.sign(base);
         }
     }
-    return { refused, crit, deltas, score: odds.score };
+    // 원천값(신판): 같은 반응·주사위·대성공 배율을 거친다. 호감 원천은 호감 보정 경로로, 공포 원천은 applySourceFear에서 한 번만 변환
+    let sourceFear = 0;
+    if (!refused && cmd.sources && sourceRules(g)) {
+        const roll = rand(0.7, 1.3) * (crit ? 1.6 : 1) * odds.mult;
+        for (const [id, base] of Object.entries(cmd.sources)) {
+            if (!has(g, id) || !(base > 0)) continue;
+            let d = base * (mult[id] ?? 1) * roll * PACE;
+            if (id === 'fear') { sourceFear += d; continue; }
+            if (id === 'affection') {
+                d *= AFF_UP * (1 - Math.max(0, val(g, id)) / 160);
+                deltas.affection = (deltas.affection ?? 0) + (Math.round(d) || 1);
+            }
+        }
+    }
+    return { refused, crit, deltas, score: odds.score, sourceFear };
+}
+
+function sourceRules(g) { return newRules(g) && g.board.mode === 'confine'; }
+
+// 공포 원천 → 소질(성향)·의존·고통 각인·같은 날 반복 보정 → 공포·굴복·반발로 한 번만 변환 (Era SourceConvertFear)
+// 기존 effects.fear에서 나온 공포는 convertActionSources가 따로 변환하므로, 여기서 나온 공포는 다시 변환하지 않는다.
+function applySourceFear(g, cmd, outcome, deltas, notes) {
+    let src = outcome.sourceFear || 0;
+    if (!(src > 0)) return;
+    const t = g.board.temper || 'normal';
+    src *= { defiant: 0.5, timid: 1.3, stoic: 0.6 }[t] ?? 1;
+    if (affTier(g) < 0) src *= 1.2;
+    if (isViolent(cmd) && markOf(g, 'pain')) src *= 1 + 0.15 * markOf(g, 'pain');
+    const used = Math.max(0, (g.used?.[cmd.name] ?? 1) - 1);
+    src *= used === 0 ? 1 : used === 1 ? 0.6 : 0.3;
+    src *= 1 - Math.max(0, val(g, 'fear')) / 150;
+    const level = obedienceLevel(g);
+    const out = {
+        fear: Math.round(src * 0.8),
+        resignation: Math.round(src * [0.7, 0.8, 0.9, 1, 1.1, 1.2][level]),
+        resentment: Math.round(src * [0.8, 0.6, 0.5, 0.4, 0.2, 0.05][level]),
+    };
+    if (!out.fear && src > 0) out.fear = 1;
+    for (const [id, v] of Object.entries(out)) if (v && has(g, id)) addD(deltas, id, v);
 }
 
 // 행동은 체력만 쓰고 시간은 흐르지 않는다. 날은 '하루 마치기'로만 넘어감.
@@ -2178,6 +2500,381 @@ function pressureDeltas(g, resentment, wariness, fear) {
 }
 
 function forcedEffects(g, failed) {
+    if (!newRules(g)) return forcedEffectsV1(g, failed);
+    const obedience = val(g, 'obedience');
+    const defiant = g.board.temper === 'defiant';
+    const defiantUnderPressure = defiant || markOf(g, 'hate') >= 2;
+    const deltas = pressureDeltas(g,
+        2 + Number(failed) + Number(defiantUnderPressure || val(g, 'resentment') >= 60),
+        1 + Number(failed || val(g, 'wariness') >= 60),
+        1 + Number(failed || g.board.temper === 'timid'));
+    deltas.affection = failed ? -2 : obedienceLevel(g) >= 2 ? 0 : -1; // 순종이 오르면 시키는 것만으로 정이 떨어지진 않음
+    if (!failed) deltas.resentment = Math.round(deltas.resentment * DEVIATE_TO_RESENTMENT[obedienceLevel(g)]); // 일탈 → 반감
+    if (failed) deltas.obedience = -1;
+    else if (!defiantUnderPressure && (obedience >= 50 || val(g, 'resignation') >= 45 || markOf(g, 'submit') >= 1)) deltas.obedience = 1;
+    return deltas;
+}
+
+function hasForceEffects(g, cmd) {
+    return cmd.force && !roomOnlyAction(g, cmd) &&
+        (cmd.forceFromToggle || (!TOOL_UNDO.includes(cmd.name) && cmd.name !== 'Withdraw the instruction'));
+}
+
+function applyForceEffects(g, deltas, failed, skip = []) {
+    for (const [id, amount] of Object.entries(forcedEffects(g, failed))) {
+        if (skip.includes(id)) continue;
+        deltas[id] = amount < 0 ? Math.min(amount, deltas[id] ?? 0) : Math.max(amount, deltas[id] ?? 0);
+    }
+}
+
+function convertActionSources(g, deltas, forced, failed) {
+    const care = deltas.careSource ?? deltas.affection;
+    delete deltas.careSource;
+    if (failed) return;
+    const level = obedienceLevel(g);
+    const fear = Math.max(0, deltas.fear ?? 0);
+    if (fear) {
+        // Usogui SourceConvertFear. 이 확장에 없는 별도의 피학 계열 능력은 Lv.0을 사용한다.
+        deltas.fear = Math.round(fear * 0.8);
+        addD(deltas, 'resignation', Math.round(fear * [0.7, 0.8, 0.9, 1, 1.1, 1.2][level]));
+        addD(deltas, 'resentment', Math.round(fear * [0.8, 0.6, 0.5, 0.4, 0.2, 0.05][level]));
+    }
+    if (!forced && care > 0) {
+        // Dura SourceConvertAffection의 정애 → 복종 변환 (호감도 배율 적용 전 값)
+        addD(deltas, 'obedience', care * [0.10, 0.25, 0.40, 0.60, 0.80, 1.00][level]);
+    }
+}
+
+function recordForceBacklash(g, changes) {
+    if (g.board.mode !== 'confine') return;
+    const backlash = changes.filter(({ id }) => id === 'resentment' || id === 'wariness')
+        .reduce((total, { before, after }) => total + Math.max(0, after - before), 0);
+    const largest = g.controlBacklash ?? 0;
+    g.controlBacklash = Math.max(largest, backlash);
+    g.controlBacklashTotal = Math.min(FORCE_BACKLASH_DAILY_CAP, (g.controlBacklashTotal ?? largest) + backlash);
+}
+
+function applyAttemptFailure(g, entry, forced = false) {
+    if (!newRules(g)) return applyAttemptFailureV1(g, entry, forced);
+    if (g.board.mode === 'confine') dayStartSnap(g);
+    const deltas = forced ? forcedEffects(g, true) : pressureDeltas(g, 1, 1, 1);
+    if (g.board.mode === 'confine') delete deltas.obedience;
+    const { changes, events } = applyDeltas(g, deltas);
+    recordJewelChanges(g, changes);
+    if (forced) recordForceBacklash(g, changes);
+    entry.changes = describeChanges(g, changes);
+    addEvents(g, entry, events);
+}
+
+// ───────── 구판 판정 (rulesVersion 1) ─────────
+// v0.15.3까지 시작한 판은 끝날 때까지 이 계산을 그대로 쓴다. 화면·저장·AI 연결은 공통이고 행동 계산만 나뉜다.
+// 아래 함수들은 v0.15.3의 판정 코드를 그대로 옮긴 것이므로, 신판 규칙을 바꿀 때 건드리지 않는다.
+const V1_HEART_WALL = 60;
+const V1_HATE_FORGIVE = 2;
+const V1_LIGHT_CARE = LEGACY_LIGHT_CARE;
+function costOfV1(g, cmd) {
+    cmd = resolveForce(g, cmd);
+    if (roomOnlyAction(g, cmd)) return 0;
+    if (g.board.mode === 'confine' && V1_LIGHT_CARE.has(cmd.name)) return Math.round(cmd.cost * 0.6);
+    const tone = g?.board?.mode === 'confine' && !cmd.item ? (cmd.force ? FORCE_COST : isKind(cmd) ? KIND_COST : 1) : 1;
+    const step = g?.board?.mode === 'confine' ? STEP : 1;
+    return Math.round((cmd.cost + (moodCost(cmd) ? extraCost(reactScore(g, cmd)) : 0)) * step * tone * (cmd.cond?.feed || cmd.cond?.snack ? 1 : hungerMult(g)));
+}
+
+function kindShiftV1(g, cmd, deltas, refused) {
+    const notes = [];
+    if (!refused && cmd.name === 'Apologize') g.apologizedToday = true;
+    const used = (g.used ||= {})[cmd.name] || 0;
+    g.used[cmd.name] = used + 1;
+    // 같은 행동을 하루에 반복하면 (다정하든 무섭든) 효과가 줄어듦. 방 보안은 그대로
+    const rk = used === 1 ? 0.6 : used >= 2 ? 0.3 : 1;
+    if (rk < 1 && !refused) {
+        for (const id of Object.keys(deltas)) if (id !== g.board.escape?.guard && deltas[id]) deltas[id] = Math.round(deltas[id] * rk) || Math.sign(deltas[id]);
+        notes.push(used === 1 ? '오늘 두 번째라 덜함' : '같은 걸 또 해서 무뎌짐');
+    }
+    if (g.board.mode === 'confine') dayStartSnap(g);
+    if (g.board.mode === 'confine' && !refused) {
+        const mp = markOf(g, 'pain'), ms = markOf(g, 'submit'), mh = markOf(g, 'hate');
+        const up = (id, k) => { if (deltas[id] > 0 && k !== 1) deltas[id] = Math.round(deltas[id] * k) || 1; };
+        if (isViolent(cmd) && mp) up('fear', 1 + 0.15 * mp); // 아픔을 기억하는 몸
+        const cv = calmOf(g);
+        if (cmd.force && (cmd.effects?.fear ?? 0) > 0 && cv >= 70) { // 아직 버틸 힘이 있음
+            for (const id of ['fear', 'resignation']) if (deltas[id] > 0) deltas[id] = Math.round(deltas[id] * 0.75) || 1;
+            notes.push('평정심으로 버팀');
+        }
+        // 심신이 흔들릴수록 공포·체념이 잘 스며듦: 흔들림 ×1.1 · 무너짐 ×1.25/×1.4 · 탈진 ×1.4/×1.6
+        if (cv <= 0) { up('fear', 1.4); up('resignation', 1.6); notes.push('탈진해서 버틸 힘이 없음'); }
+        else if (cv < 30) { up('fear', 1.25); up('resignation', 1.4); }
+        else if (cv < 60) { up('fear', 1.1); up('resignation', 1.1); }
+        if (painOf(g) >= 45) up('resignation', 1.2); // 아픈 몸은 쉽게 꺾임
+        if (ms) up('resignation', 1 + 0.15 * ms);
+        if (mh) up('wariness', 1 + 0.1 * mh);
+        // 공포·경계는 한 번에 쉽게 안 풀림: 내려가는 폭 ×0.6, 공포는 경계가 높을수록 덜 풀림 (경계 100 → 추가 ×0.5)
+        if (deltas.fear < 0) deltas.fear = Math.round(deltas.fear * FEAR_EASE * (1 - val(g, 'wariness') / 200)) || -1;
+        if (deltas.wariness < 0) deltas.wariness = Math.round(deltas.wariness * FEAR_EASE) || -1;
+        const at = affTier(g);
+        if (at < 0) { // 공포에 기댐: 겁과 체념은 더 깊이, 경계·반감은 덜
+            up('fear', 1.2); up('resignation', 1.2);
+            if (deltas.wariness > 0) deltas.wariness = Math.round(deltas.wariness * 0.8);
+            if (cmd.force && !isViolent(cmd) && deltas.affection < 0) deltas.affection = Math.round(deltas.affection * 1.3); // 애매한 압박은 더 아래로 (관성, 약하게)
+            notes.push('공포에 기댐');
+        } else if (at > 0 && val(g, 'affection') < V1_HEART_WALL && !cmd.force && !(cmd.effects?.affection) && Math.random() < 0.3) { // 마음에 기댐: 별것 아닌 일에도 조금씩 (관성, 약하게)
+            deltas.affection = (deltas.affection || 0) + STEP; notes.push('마음에 기댐');
+        }
+    }
+    if (g.board.mode === 'confine' && !refused) {
+        if (cmd.item) g.giftToday = true;
+        // 탈출 의지: 다정한 행동이 바깥 생각을 일깨우기도 하지만, 마음이 기울면 오히려 남고 싶어짐
+        if (deltas.escape > 0 && !cmd.force) {
+            const a = val(g, 'affection');
+            if (a >= 30) { deltas.escape = -deltas.escape; notes.push('여기 있어도 괜찮을지도'); }
+            else if (a >= 0 || affTier(g) < 0) deltas.escape = Math.round(deltas.escape * 0.5);
+        }
+    }
+    // 스킨십은 사이에 따라 호감이 크게 갈림: 호감 30 미만에서 성공하면 오르는 호감 ×0.5, 거절당하면 깎이는 호감 ×1.5
+    // 호감 50 이상(마음의 벽 아래)에서는 오르는 호감 ×1~1.5 (50 → ×1, 60 → ×1.5)
+    if (g.board.mode === 'confine' && catOf(cmd) === 'touch' && deltas.affection) {
+        const a = val(g, 'affection');
+        if (refused && deltas.affection < 0 && a < 30) { deltas.affection = Math.round(deltas.affection * 1.5); notes.push('싫은 손길이라 더 정떨어짐'); }
+        else if (!refused && deltas.affection > 0) {
+            const tk = a < 30 ? 0.5 : a >= 50 && a < V1_HEART_WALL ? 1 + clamp((a - 50) / (V1_HEART_WALL - 50), 0, 1) * 0.5 : 1; // 벽 위로는 아이템 몫
+            if (tk !== 1) { deltas.affection = deltas.affection * tk; if (tk < 1) notes.push('마음이 안 따라와서 덜 와닿음'); }
+        }
+    }
+    if (!isKind(cmd) || refused) return notes;
+    let k = WARMTHS[g.board.warmth]?.mult ?? 1;
+    // 묶인 채로 받는 스킨십은 거절은 못 해도 마음까지 열리진 않음
+    const rk2 = restraintK(g, cmd);
+    if (rk2 < 1) {
+        k *= rk2 <= 0.2 ? 0.4 : 0.6;
+        deltas.wariness = (deltas.wariness || 0) + (has(g, 'wariness') ? 2 * STEP : 0);
+        notes.push('묶인 채라 억지로 받아들임');
+    }
+    // 겁주다 챙기기 통로: 크게 겁먹었던(공포 60+) 상대가 그날 안 때리고 다정하면, 경계를 넘어 매달리게 됨
+    const afterFear = g.board.mode === 'confine' && scaredOnce(g) && !(g.violence > 0);
+    if (afterFear) {
+        k *= 1.4;
+        if (val(g, 'affection') < 45) deltas.resignation = (deltas.resignation || 0) + STEP; // 이 사람한테 기댈 수밖에 없음
+        notes.push('겁주던 사람의 다정함');
+    } else if (has(g, 'wariness')) {
+        if (val(g, 'wariness') >= 70) { k *= 0.6; notes.push('경계해서 잘 안 받아들임'); }
+        else if (val(g, 'wariness') <= 30) k *= 1.2;
+    }
+    if (has(g, 'stress') && val(g, 'stress') >= 70) { k *= 0.7; notes.push('예민해서 잘 안 와닿음'); }
+    // 체념할수록 다정함에 기대게 됨: 체념 30 → ×1.2, 60 → ×1.4, 90 → ×1.6
+    if (g.board.mode === 'confine' && val(g, 'resignation') >= 30) { k *= 1 + val(g, 'resignation') / 150; if (val(g, 'resignation') >= 50) notes.push('체념해서 다정함에 기댐'); }
+    if (affTier(g) > 0 && (cmd.item || val(g, 'affection') < V1_HEART_WALL)) { k *= 1.2; notes.push('마음에 기댐'); } // 벽 위로는 아이템만
+    // 호감 60부터 일반 행동으로 얻는 호감이 작아짐
+    if (g.board.mode === 'confine' && !cmd.item && val(g, 'affection') >= V1_HEART_WALL) { k *= 0.04; notes.push('마음의 벽'); }
+    // 소수점은 확률로 반올림 (작은 효과가 늘 +1로 올라가 버리지 않게)
+    if (g.board.mode === 'confine' && calmOf(g) < 30 && calmOf(g) > 0) { k *= 1.25; notes.push('무너져서 다정함에 기댐'); }
+    if (markOf(g, 'hate')) { k *= 1 - 0.07 * markOf(g, 'hate'); } // 원망이 새겨져 다정함이 덜 와닿음
+    if (g.board.mode === 'confine' && cmd.item) {
+        const given = g.acceptedGifts ?? 0;
+        g.acceptedGifts = given + 1;
+        k *= given < 3 ? 1.22 : Math.pow(0.12, given - 2);
+        if (given >= 3) notes.push('선물에 익숙해져 호감 효과 감소');
+    }
+    for (const id of ['affection', 'comfort', 'trust']) if (deltas[id] > 0) deltas[id] = Math.floor(deltas[id] * k + Math.random());
+    if (g.board.mode === 'confine' && deltas.affection > 0) {
+        const c = condOf(g);
+        if (c.hunger < 20 && c.dirt < 20 && !g.caredToday && val(g, 'affection') < V1_HEART_WALL) { deltas.affection += 2; g.caredToday = true; notes.push('보살핌 받는 느낌'); } // 하루 한 번
+    }
+    g.kindToday = true;
+    return notes;
+}
+
+function temperFearKV1(g) { return { timid: 1.5, stoic: 0.7, defiant: 0.5 }[g.board.temper] ?? 1; }
+
+// 행동 직후 연동: { deltas, notes[] }
+// Apply once after the base result. Explicit custom effects override automatic changes.
+function relationshipDriftV1(g, cmd, refused, d) {
+    const shift = (id, amount) => {
+        if (has(g, id) && cmd.effects?.[id] == null) addD(d, id, amount);
+    };
+    const resistance = val(g, 'resentment');
+    if (refused || isViolent(cmd)) {
+        const factor = { defiant: 1.5, timid: 0.5, stoic: 1.2 }[g.board.temper] ?? 1;
+        shift('resentment', Math.round((refused ? 4 : 8) * factor));
+        shift('obedience', -3);
+        shift('attraction', -5);
+        return;
+    }
+    if (cmd.force || cmd.item || !isKind(cmd)) return;
+    const category = catOf(cmd);
+    if (category === 'touch') return;
+    shift('resentment', cmd.name === 'Apologize' ? -8 : -3);
+    if (resistance < 40 && val(g,'fear') < 50) shift('obedience', 2);
+    if (category !== 'together' && category !== 'talk') return;
+    shift('desire', 2);
+    if (g.board.mode === 'free' && isAdult({ avatar: g.avatar }) && val(g,'affection') >= 40 &&
+        val(g,'trust') >= 40 && resistance < 30 && val(g,'stress') < 50) {
+        shift('attraction', 2 + Math.floor(val(g,'desire') / 25));
+    }
+}
+
+function actionDriftV1(g, cmd, refused) {
+    const d = {}, notes = [];
+    if (!cmd) return { deltas: d, notes };
+    if (g.board.mode === 'confine') {
+        g.fearMark = Math.max(g.fearMark || 0, val(g, 'fear'));
+        if (!refused || cmd.force) {
+            const fe = cmd.effects?.fear ?? 0;
+            if (cmd.force && fe > 0) setCalm(g, calmOf(g) - (Math.round(fe * 0.35) + (painOf(g) >= 45 ? 1 : 0)) * STEP); // 위협·폭력·방치·결박
+            else if (isKind(cmd) && scaredOnce(g) && val(g, 'fear') >= 20) { // 겁주던 사람이 다정하게 굴면 오히려 마음이 흔들림
+                setCalm(g, Math.max(Math.min(calmOf(g), 5), calmOf(g) - 6 * STEP)); notes.push('무섭던 사람의 다정함에 흔들림'); // 무너지게는 해도 탈진까지는 안 감
+            } else if (isKind(cmd) && fe < 0) setCalm(g, calmOf(g) + Math.round(-fe * 0.75) * STEP); // 달래기·책·담요 등
+        }
+        const hurt = cmd.pain ?? PAIN_OF[cmd.name] ?? 0; // 명령 JSON의 pain이 우선
+        if (hurt > 0 && !refused) {
+            const c = condOf(g), p = painOf(g);
+            if (p >= 25) { addD(d, 'fear', 2); notes.push('아픈 데를 또 맞아 겁에 질림'); }
+            if (p >= 45 && !['defiant', 'stoic'].includes(g.board.temper)) { addD(d, 'resignation', 1); notes.push('아파서 저항할 힘이 없음'); }
+            c.pain = clamp(p + Math.round(hurt * (1 + 0.1 * markOf(g, 'pain'))), 0, 100);
+        }
+        if (cmd.name === 'Tend to their wounds' && !refused) setCalm(g, calmOf(g) + 5 * STEP); // 돌봐 주면 조금 진정
+        if (cmd.name === 'Tend to their wounds' && !refused && painOf(g) > 0) {
+            const c = condOf(g);
+            if (c.pain >= 30) { addD(d, 'affection', 2); notes.push('아픈 데를 돌봐 줌'); }
+            c.pain = Math.max(0, c.pain - 40);
+        }
+        if (isViolent(cmd)) {
+            g.violence = (g.violence || 0) + 1;
+            if (val(g, 'affection') >= 40) { addD(d, 'affection', -3); addD(d, 'resignation', 2); notes.push('믿었던 만큼 상처'); }
+            if (val(g, 'resignation') >= 60) { addD(d, 'wariness', -2); notes.push('길들여져 덜 경계'); }
+            if (g.violence >= (g.board.temper === 'defiant' ? 2 : g.board.temper === 'timid' ? 5 : 3)) { addD(d, 'escape', 3); notes.push('계속 당하자 도망칠 마음'); }
+        } else if (isKind(cmd) && !refused) {
+            if (val(g, 'fear') >= 50) { addD(d, 'affection', 2); addD(d, 'fear', -2); notes.push('겁먹은 뒤의 다정함'); }
+            if ((g.violence || 0) > 0) { addD(d, 'wariness', 1); notes.push('때린 날이라 의심'); }
+        }
+        if (catOf(cmd) === 'touch' && !refused) {
+            const c = condOf(g), f = famOf(g);
+            // 비싼(진한) 스킨십일수록, 묶여서 피할 수 없을수록 빨리 익숙해짐. 익숙할수록 더 빨리 (100이면 2배)
+            const gain = Math.max(1, Math.round((cmd.cost / 6 + (c.bound ? 1 : 0)) * (1 + f / 100) * STEP));
+            c.fam = clamp(f + gain, 0, 100); g.touchedToday = true;
+            if (f < 40 && c.fam >= 40) notes.push('손길에 익숙해짐');
+            if (f >= 50 && val(g, 'affection') < 40) { addD(d, 'resignation', 1); notes.push('마음보다 몸이 먼저 익숙해짐'); }
+        }
+        if (refused && val(g, 'fear') >= 70) { addD(d, 'fear', 2); notes.push('거절하고도 겁먹음'); }
+        // 공포가 클수록 행동마다 체념으로 바뀜: 공포 80+ → +1, 95+ → +2 (성향 배율)
+        const f = val(g, 'fear'), conv = f >= 95 ? 2 : f >= 80 ? 1 : 0;
+        if (conv) { addD(d, 'resignation', Math.max(1, Math.round(conv * temperFearKV1(g)))); if (conv >= 2) notes.push('겁에 질려 체념'); }
+        for (const k of Object.keys(d)) if (!(k === 'affection' && d[k] > 0 && val(g, 'affection') >= V1_HEART_WALL)) d[k] *= STEP; // 행동 한 번의 무게 (마음의 벽 위 호감은 그대로)
+    } else {
+        if (isKind(cmd) && !refused && val(g, 'stress') >= 60) { addD(d, 'comfort', 2); addD(d, 'stress', -2); notes.push('지쳐 있던 차에 위로'); }
+        if (refused && has(g, 'stress')) { addD(d, 'stress', 2); notes.push('거절당해 어색함'); }
+    }
+    relationshipDriftV1(g, cmd, refused, d);
+    for (const k of Object.keys(d)) if (!has(g, k)) delete d[k];
+    damp(g, d);
+    return { deltas: d, notes };
+}
+
+function nightDriftV1(g) {
+    const eveningPain = painOf(g);
+    const d = {}, notes = [];
+    if (g.board.mode === 'confine') {
+        const c = condOf(g), fed = c.hunger < 50, clean = c.dirt < 45, beaten = (g.violence || 0) > 0;
+        if (!beaten) { addD(d, 'fear', fed && clean ? -6 : -3); notes.push('공포가 조금 가라앉음'); }
+        if (val(g, 'fear') >= 70) { addD(d, 'escape', -3); notes.push('너무 무서워 엄두를 못 냄'); }
+        else if (val(g, 'resignation') < 30 && val(g, 'fear') < 50 && val(g, 'affection') < 30 && val(g, 'wariness') >= 60) { addD(d, 'escape', 3); notes.push('밤새 탈출을 궁리'); }
+        // 정이 들수록 떠나고 싶은 마음이 줄어듦: 호감 30+ → -2, 50+ → -4
+        if (val(g, 'affection') >= 70) { addD(d, 'escape', -7); notes.push('떠나기 싫어짐'); }
+        else if (val(g, 'affection') >= 50) { addD(d, 'escape', -4); notes.push('떠나기 싫어짐'); }
+        else if (val(g, 'affection') >= 30) addD(d, 'escape', -2);
+        // 안 때리고 챙겨준 날은 마음이 조금 누그러짐
+        if (g.kindToday && !beaten) { addD(d, 'escape', -2); if (fed) addD(d, 'wariness', -1); }
+        if (g.board.temper === 'defiant' && beaten && val(g, 'resignation') < 50) { addD(d, 'escape', 2); notes.push('분해서 잠을 못 이룸'); }
+        // 밤사이 공포 → 체념: 공포 50 → +1, 80 → +2, 100 → +2~3 (성향 배율)
+        if (val(g, 'fear') >= 50) { addD(d, 'resignation', Math.max(1, Math.round(((val(g, 'fear') - 40) / 25) * temperFearKV1(g)))); notes.push('공포가 체념으로'); }
+        // 체념이 쌓일수록 탈출 의지가 꺾임: 체념 20마다 -1
+        if (val(g, 'resignation') >= 20) addD(d, 'escape', -Math.floor(val(g, 'resignation') / 20));
+        if (val(g, 'affection') >= 30) addD(d, 'resignation', 1);
+        if (!beaten && fed) addD(d, 'wariness', g.kindToday ? -4 : -2);
+        if (c.hunger >= 75 || c.dirt >= 70) { addD(d, 'wariness', 3); addD(d, 'affection', -2); notes.push('방치당했다고 느낌'); }
+        if (c.bound) { addD(d, 'fear', 1); addD(d, 'affection', -1); notes.push('묶인 채로 밤을 보냄'); }
+        if (painOf(g) >= 35) {
+            addD(d, 'affection', -1);
+            if (!['defiant', 'stoic'].includes(g.board.temper)) addD(d, 'resignation', 2);
+            notes.push('아파서 밤새 웅크림');
+        }
+        {   // 평정심: 푹 잔 밤은 회복, 굶주림·더러움·결박·고통은 깎음
+            let dc = beaten ? 3 : 6;
+            if (fed && clean && !c.bound && !beaten) dc += 6;
+            if (c.hunger >= 75) dc -= 4;
+            if (c.dirt >= 70) dc -= 4;
+            if (c.bound) dc -= 4;
+            if (painOf(g) >= 35) dc -= 4;
+            if (owns('bed')) dc += 3;
+            if (scaredOnce(g) && val(g, 'fear') >= 20 && dc > 0) { dc = Math.floor(dc / 3); notes.push('뒤숭숭해서 잠을 설침'); } // 겁주던 사람이 잘해 주니 마음이 더 어지러움
+            if (calmOf(g) < 30) { addD(d, 'resignation', 1); notes.push('마음이 무너져 체념'); }
+            setCalm(g, calmOf(g) + dc - Math.ceil((g.day || 1) / 3)); // 갇혀 있는 하루하루가 조금씩 깎음
+        }
+        if (c.pain) c.pain = Math.max(0, c.pain - PAIN_NIGHT);
+        if (!g.touchedToday && c.fam > 0) c.fam = Math.max(0, c.fam - 3);
+        g.touchedToday = false;
+        if (owns('bed')) { addD(d, 'fear', -1); addD(d, 'wariness', -3); addD(d, 'affection', 3); notes.push('푹신한 침대에서 잠'); }
+    } else {
+        addD(d, 'stress', -5);
+        if (val(g, 'stress') >= 60) { addD(d, 'comfort', -2); notes.push('스트레스가 쌓여 날카로움'); }
+        if (val(g, 'affection') >= 50 && val(g, 'comfort') >= 40) { addD(d, 'trust', 1); notes.push('함께 있는 게 익숙해짐'); }
+    }
+    if (!g.kindToday && val(g, 'affection') > 10) { addD(d, 'affection', -1); notes.push('하루 종일 다정함이 없었음'); }
+    if (g.board.mode === 'confine') {
+        const ms = markOf(g, 'submit'), mh = markOf(g, 'hate');
+        if (ms) addD(d, 'escape', -ms);
+        if (mh >= 2) addD(d, 'escape', mh - 1);
+        // 오늘 하루 흔들린 만큼 각인 판정
+        const s0 = dayStartSnap(g), v = (id) => val(g, id);
+        const today = {
+            pain: eveningPain,
+            submit: v('resignation') - (s0.resignation ?? 0),
+            hate: Math.max(g.controlBacklash ?? 0, ((s0.affection ?? 0) - v('affection')) + (v('wariness') - (s0.wariness ?? 0))),
+        };
+        g.marks ||= {};
+        const t = g.board.temper;
+        // 반발 각인 풀기: 안 때리고 다정했고 잘 먹고 깨끗했던 날이 쌓이면 한 단계씩 풀림. 사과·선물을 한 날은 더 빨리
+        if (g.marks.hate) {
+            if (g.violence > 0 || today.hate >= 10) g.forgive = 0; // 또 상처받음
+            else if (g.kindToday && condOf(g).hunger < 75 && condOf(g).dirt < 70) {
+                const extra = (g.apologizedToday ? 1 : 0) + (g.giftToday ? 1 : 0);
+                g.forgive = (g.forgive || 0) + 1 + extra;
+                if (g.forgive >= V1_HATE_FORGIVE) {
+                    g.marks.hate--; g.forgive = 0;
+                    notes.push(g.marks.hate ? `반발 각인이 조금 풀림 (LV${g.marks.hate})` : '반발 각인이 풀림');
+                } else notes.push(`응어리가 풀리는 중 (${g.forgive}/${V1_HATE_FORGIVE})`);
+            }
+        }
+        for (const [id, m] of Object.entries(MARKS)) {
+            const k = id === 'submit' && t === 'timid' ? 0.8 : 1; // 겁많음은 굴복이 잘 새겨짐 (반항적은 원래 경계가 더 올라 반발이 저절로 잘 새겨짐)
+            let lv = 0;
+            m.at.forEach((x, i) => { if (today[id] >= x * k) lv = i + 1; });
+            if (lv > (g.marks[id] || 0)) {
+                g.marks[id] = lv;
+                notes.push(`${m.ko} 각인 LV${lv}`);
+                // era: 고통 각인 LV2부터 한 번씩 꺾임 (반항적·침착함은 꺾이지 않음)
+                if (id === 'pain' && lv >= 2 && !['defiant', 'stoic'].includes(t)) addD(d, 'resignation', 4);
+            }
+        }
+    }
+    const at = affTier(g);
+    if (g.board.mode === 'confine' && (g.affTier ?? 0) !== at) notes.push(at < 0 ? '공포에 기대기 시작함' : at > 0 ? '마음을 기대기 시작함' : (g.affTier < 0 ? '공포에서 조금 벗어남' : '마음이 다시 멀어짐'));
+    g.affTier = at;
+    if (has(g, 'attraction')) addD(d, 'attraction', -4);
+    if (has(g, 'resentment') && !g.violence) addD(d, 'resentment', g.kindToday ? -5 : -2);
+    if (val(g, 'resentment') >= 60) {
+        addD(d, 'obedience', -4);
+        addD(d, g.board.mode === 'free' ? 'stress' : 'wariness', 2);
+    }
+    g.dayStart = null;
+    delete g.controlBacklash;
+    g.violence = 0; g.used = {}; g.apologizedToday = false; g.giftToday = false; g.kindToday = false; g.caredToday = false;
+    for (const k of Object.keys(d)) if (!has(g, k) || !d[k]) delete d[k];
+    damp(g, d);
+    return { deltas: d, notes };
+}
+
+function forcedEffectsV1(g, failed) {
     const obedience = val(g, 'obedience');
     const defiant = g.board.temper === 'defiant';
     const defiantUnderPressure = defiant || markOf(g, 'hate') >= 2;
@@ -2194,20 +2891,93 @@ function forcedEffects(g, failed) {
     return deltas;
 }
 
-function recordForceBacklash(g, changes) {
+function recordForceBacklashV1(g, changes) {
     if (g.board.mode !== 'confine') return;
     const backlash = changes.filter(({ id }) => id === 'resentment' || id === 'wariness')
         .reduce((total, { before, after }) => total + Math.max(0, after - before), 0);
     g.controlBacklash = Math.max(g.controlBacklash ?? 0, backlash);
 }
 
-function applyAttemptFailure(g, entry, forced = false) {
+function applyAttemptFailureV1(g, entry, forced = false) {
     if (g.board.mode === 'confine') dayStartSnap(g);
-    const deltas = forced ? forcedEffects(g, true) : pressureDeltas(g, 1, 1, 1);
+    const deltas = forced ? forcedEffectsV1(g, true) : pressureDeltas(g, 1, 1, 1);
     const { changes, events } = applyDeltas(g, deltas);
-    if (forced) recordForceBacklash(g, changes);
+    if (forced) recordForceBacklashV1(g, changes);
     entry.changes = describeChanges(g, changes);
     addEvents(g, entry, events);
+}
+
+function applyCommandResultV1(g, cmd, outcome, entry) {
+    const { refused, deltas } = outcome;
+    const forced = cmd.force && !roomOnlyAction(g, cmd) && !TOOL_UNDO.includes(cmd.name);
+    if (isViolent(cmd) && g.board.mode === 'confine') temperShift(g, deltas);
+    if (entry.reaction === 'disobeyed') {
+        if (deltas.resignation > 0) delete deltas.resignation;
+        if (deltas.escape < 0) delete deltas.escape;
+    }
+    const responseStat = entry.reaction === 'cooperates' && !['Give an instruction', 'Free instruction'].includes(cmd.name)
+        ? null : CONTROL_RESPONSES[entry.reaction]?.effect;
+    const rebuff = ['resistant', 'disobeyed'].includes(entry.reaction);
+    if (responseStat) addD(deltas, responseStat, rebuff ? 3 : entry.reaction === 'cooperates' ? 2 : 1);
+    if (rebuff) addD(deltas, 'wariness', 2);
+    const kindNotes = kindShiftV1(g, cmd, deltas, refused && !cmd.force);
+    if (forced) {
+        for (const [id, amount] of Object.entries(forcedEffectsV1(g, refused || entry.reaction === 'disobeyed'))) {
+            deltas[id] = amount < 0 ? Math.min(amount, deltas[id] ?? 0) : Math.max(amount, deltas[id] ?? 0);
+        }
+    }
+    const r1 = applyDeltas(g, deltas);
+    const drift = actionDriftV1(g, cmd, refused && !cmd.force);
+    const r2 = applyDeltas(g, drift.deltas);
+    const changes = mergeChanges(r1.changes, r2.changes);
+    if (forced) recordForceBacklashV1(g, changes);
+    if (!refused && cmd.keepsake) entry.keepsake = true;
+    const ate = applyCond(g, cmd.cond, refused || entry.reaction === 'disobeyed');
+    if (ate > 0) kindNotes.push(`먹고 기운 차림 (체력 +${ate})`);
+    entry.changes = [describeChanges(g, changes), ...kindNotes, ...drift.notes].filter(Boolean).join(' · ');
+    return [...r1.events, ...r2.events];
+}
+
+function relationshipTraitV1(g) {
+    if (g.board.mode !== 'confine') return '';
+    const trusted = g.relationshipTrait === 'trust';
+    const attached = g.relationshipTrait === 'attachment';
+    const submissive = g.relationshipTrait === 'submission';
+    const trust = (g.reassuringDays ?? 0) >= 4 && val(g, 'affection') >= (trusted ? 70 : 80) &&
+        val(g, 'wariness') <= (trusted ? 32 : 25) &&
+        val(g, 'resentment') < 25 && !markOf(g, 'hate');
+    if (trust && val(g, 'affection') >= GOOD_AFF && val(g, 'wariness') <= 20) return 'trust';
+    if (val(g, 'affection') >= (attached ? 75 : 85) &&
+        val(g, 'fear') <= (attached ? 35 : 25) &&
+        val(g, 'wariness') <= (attached ? 40 : 30) &&
+        val(g, 'resentment') < 30 && !markOf(g, 'hate')) return 'attachment';
+    if (trust) return 'trust';
+    if (val(g, 'resignation') >= (submissive ? 60 : 70) &&
+        markOf(g, 'submit') >= 2) return 'submission';
+    return '';
+}
+
+function settleRelationshipDayV1(g, day, considerate) {
+    if (g.board.mode !== 'confine' || (g.relationshipDay ?? 0) >= day) return;
+    g.relationshipDay = day;
+    if (considerate && val(g, 'wariness') <= 35) g.reassuringDays = (g.reassuringDays ?? 0) + 1;
+
+    const before = RELATION_TRAITS[g.relationshipTrait];
+    const id = relationshipTraitV1(g);
+    const after = RELATION_TRAITS[id];
+    if (before === after) return;
+    g.relationshipTrait = id;
+    if (before) newEntry(g, { kind: 'event', day, action: `관계 소질 해제 · ${before.ko}`, actionAi: `Relationship trait faded: ${before.en}` });
+    if (after) newEntry(g, { kind: 'event', day, action: `관계 소질 획득 · ${after.ko}`, actionAi: `Relationship trait gained: ${after.en}` });
+}
+
+function goodEndingRouteV1(g) {
+    if (g.board.mode !== 'confine' || val(g, 'escape') > 30 || markOf(g, 'hate')) return '';
+    if (g.reassuringDays >= 4 && val(g, 'affection') >= GOOD_AFF && val(g, 'wariness') <= 20 &&
+        val(g, 'resentment') < 25) return 'trust';
+    if (val(g, 'affection') >= 85 && val(g, 'fear') <= 25 && val(g, 'wariness') <= 30 &&
+        val(g, 'resentment') < 30) return 'attachment';
+    return '';
 }
 
 function recentLog(g, n = thrift() ? 6 : 10) {
@@ -2272,11 +3042,12 @@ ${charSheet(g, ch, p)}
 ${personaText(p, ch)}
 
 [Current premise]
-${scenePremise(g, ch, cast)}${g.roomSpot ? `\nLast established position for the acting character: ${g.roomSpot}.` : ''}
+${scenePremise(g, ch, cast)}
 
 Rules:
 - Write in ${outLang(g.lang)}, ${lengthRule(ending)} of prose. When ${ch.name} speaks or reacts, reflect their vocabulary, rhythm, motives and habits. Avoid generic dialogue, repeated lines, and reciting their profile.
 - Keep track of what each person knows and what has happened. During ordinary turns keep the action within the user's instructions and the resolved outcome. In a release ending, show a decision that fits the person who is free to leave and the computed ending grade.
+- In an ordinary action scene, let the exchange unfold at a natural pace and show the immediate outcome before the scene ends. A request, a choice posed to the character, or an undecided reaction is still part of the setup. Close on what happened in this turn, and leave any next action to the player.
 - Carry over one relevant detail from the previous scene or a decisive recorded event when it affects the reaction. Keep pronouns, clothing, surroundings, and established facts consistent.
 - Give the response a new beat: change the wording, conversational tactic, or small gesture to fit this moment. If the same action happens again, show a reaction that accounts for having seen it before. When the character feels the same, keep that attitude and vary its expression. Do not invent an event, change the resolved outcome, or force a mood swing just for variety.
 ${setting}
@@ -2332,7 +3103,7 @@ async function summarizeDay(g, ch, day) {
                 `[Previous summary]\n${g.memory || '(none)'}\n\n[Day ${day} log]\n${logText}\n\nOutput the full summary in ${outLang(g.lang)}: the previous summary followed by 1-2 sentences on day ${day}, focused on how the relationship with ${ch.name} changed and the key interactions (what was accepted or refused). Keep the whole thing under ${thrift() ? (en ? '120 words' : '500 Korean characters') : (en ? '180 words' : '800 Korean characters')}, merging older days into fewer words. No titles, bracketed headers or "(none)" markers — only summary sentences.`, 600);
         const clean = text.split('\n').filter((l) => !/^\s*\[[^\]]*\]\s*$/.test(l) && !/^\s*\((없음|none)\)\s*$/i.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (clean) {
-            await potionWrites.get(g);
+            await progressCommits.get(g);
             g.memory = clean.slice(0, thrift() ? 700 : 1000); persist(g);
         }
     } catch (e) { console.warn('[10일 챌린지] 요약 실패', e); }
@@ -2372,11 +3143,11 @@ async function translateEntry(g, ch, entry) {
 }
 
 // 자동 번역: 영어 판에서 켜 두면 글이 나오자마자 한글로 번역
-async function autoTranslate(g, ch, entry) {
+async function autoTranslate(g, ch, entry, deferSave = false) {
     if (g.lang !== 'en' || !store().options.autoTrans || !entry?.text || entry.error || entry.ko) return;
     busy = true; render();
     await translateEntry(g, ch, entry);
-    busy = false; persist(g); render();
+    if (!deferSave) { busy = false; persist(g); render(); }
 }
 
 // ───────────────────────── UI ─────────────────────────
@@ -2385,11 +3156,12 @@ let root = null;
 let picking = false;
 let menuOpen = false;
 let shopOpen = false;
+let endingsOpen = false;
 let editOpen = false;
 let translatingId = null;
 const showOrig = new Set(); // 원문 보기로 바꾼 장면 id
 // 다시 그려도 입력 중인 글이 지워지지 않게 따로 보관
-const emptyDrafts = () => ({ free: '', json: null, transPrompt: null, admin: '', cmdJson: null, shopJson: null, keyOpen: false });
+const emptyDrafts = () => ({ free: '', forceNext: false, json: null, transPrompt: null, admin: '', cmdJson: null, shopJson: null, keyOpen: false });
 const drafts = emptyDrafts();
 
 function open() {
@@ -2416,7 +3188,7 @@ function open() {
     // 단, AI 호출(요약 포함)이 남아 있으면 그 결과가 들어갈 게임을 바꾸면 안 되므로 그대로 둔다.
     if (!busy && aiPending === 0) games.clear();
     // 열 때는 항상 첫 화면부터 (캐릭터마다 이어서 / 처음부터를 고르게)
-    if (!busy) { picking = true; menuOpen = false; shopOpen = false; editOpen = false; }
+    if (!busy) { picking = true; menuOpen = false; shopOpen = false; editOpen = false; endingsOpen = false; drafts.forceNext = false; }
     window.addEventListener('resize', fitCommandRows);
     root.style.display = 'flex';
     render();
@@ -2429,10 +3201,15 @@ function close() {
 // ───────── 명령 버튼 직접 고치기 (JSON) ─────────
 // 게임 방식(감금/자유)마다 따로 저장. 새로 시작하는 판에 쓰이고, 원하면 진행 중인 판에도 적용.
 const CMD_FIELDS_HELP = 'name·desc는 영어, name_ko·desc_ko는 한글로 입력합니다. cost는 기본 체력, require는 필요 수치, effects는 변화량, react는 반응 가중치입니다. cat은 talk·care·together·control·violence·touch입니다. force는 강제 행동, tool은 필요한 도구 ID입니다. mutual은 호감도를 추가로 반영하는 관계 판정입니다. cond와 pain은 상태 변화와 고통 수치입니다.';
+const CMD_SOURCES_HELP = 'sources는 원천값입니다 (fear·affection, 1~50). 새로 시작한 판에서만 쓰이며, 성공했을 때 성향·반복 보정을 거쳐 한 번만 변환됩니다. fear 10 → 순종 Lv.0 기준 공포 +8 · 굴복 +7 · 반발 +8. affection은 호감 보정을 거쳐 순종으로도 이어집니다. 같은 수치를 effects와 sources에 함께 적지 마십시오.';
+const CMD_RULES_HELP = 'effects에는 보정 전 기본 변화량을 입력합니다. 상태에 따른 성공률·체력·효과 보정과 강제 행동 체크는 플레이 중 적용됩니다. 10일 모드에서는 공포에 따른 굴복·반발 보정과 밤의 구슬·순종 정산이 자동입니다. 새 판에서는 성공한 스킨십(touch)이 욕정 구슬을, 강제 지시에 따르면 굴복 구슬을 쌓고, 순종이 오를수록 강제 행동의 반발과 호감 손실이 줄어듭니다. 평정심은 밤마다 가득 찹니다.';
+const COMMAND_CARE_HELP = 'careLevel은 light(가벼운 돌봄) 또는 normal(일반)입니다. light는 10일 모드에서 체력·구슬에 당일 반복 보정이 적용됩니다. 성공 시 cond.deltas로 dirt(오염), hunger(배고픔), calm(평정심), pain(고통), fam(익숙함)을 −30~30씩 바꿀 수 있습니다. cond.blind는 true(눈가리기)·false(풀기)이며, 눈을 가린 동안 행동마다 평정심이 줄고 탈출 확률이 낮아집니다.';
+const FOLLOW_FIELDS_HELP = 'followAfter에는 선행 버튼의 영어 name을 배열로 입력합니다. 같은 날 직전에 그중 하나가 성공하면 버튼이 열립니다. 같은 followGroup을 지정한 버튼은 펼침 메뉴 하나에 묶입니다.';
 
 function customCmds(mode) {
     const c = store().options.customCmds;
-    return c && Array.isArray(c[mode]) && c[mode].length ? c[mode] : null;
+    const commands = Array.isArray(c?.[mode]) ? c[mode].filter(cmd => !REMOVED_ROOM_MOVES.has(cmd?.name)) : [];
+    return commands.length ? commands : null;
 }
 
 function defaultCmdsFor(ch, mode) {
@@ -2464,7 +3241,7 @@ function importNewButtons(ch) {
     if (!current) return;
     const additions = missingNewButtons(ch, mode, current);
     if (!additions.length) return;
-    const needed = current.length + additions.length - 60;
+    const needed = current.length + additions.length - MAX_COMMANDS;
     if (needed > 0) return toastr.warning(`버튼을 ${needed}개 비운 뒤 다시 가져와 주십시오.`);
     store().options.customCmds[mode] = [...current, ...additions];
     save(); render();
@@ -2488,7 +3265,7 @@ function buttonReferences(ch, mode, category) {
     const defaults = defaultCmdsFor(ch, mode).filter(c => !spicyLocked(c));
     return CATS.flatMap(([cat]) => defaults.filter(c => c.cat === cat)
         .slice(0, cat === category ? 6 : 2)
-        .map(c => ({ category: cat, name: c.name, cost: c.cost, effects: c.effects, require: c.require })));
+        .map(c => ({ category: cat, name: c.name, cost: c.cost, effects: c.effects, require: c.require, ...normalizeCareLevel(c) })));
 }
 
 function buttonPanel(ch, g) {
@@ -2528,6 +3305,7 @@ function buttonForm(ch, cmd, i) {
         <button class="tdc-btn" data-a="button-ai">AI로 버튼 만들기</button>
         ${field('name','영어 이름',24)}${field('desc','영어 설명',140)}
         <label>기본 체력<input type="number" min="0" max="100" data-field="cost" value="${esc(cmd.cost ?? 5)}"></label>
+        ${commandEditorMode(ch) === 'confine' && catOf(cmd) === 'care' ? `<label>돌봄 유형<select data-field="careLevel"><option value="normal">일반</option><option value="light" ${careLevelOf(cmd) === 'light' ? 'selected' : ''}>가벼운 돌봄</option></select></label>` : ''}
         ${toolInput}
         <label class="tdc-check"><input type="checkbox" data-mutual ${isMutualAction(cmd) ? 'checked' : ''} ${MUTUAL_STEPS.has(cmd.name) ? 'disabled' : ''}> <span>관계 판정 <small class="tdc-dim">· 호감도를 성공률에 추가로 반영합니다.</small></span></label>
         <div class="tdc-stats-grid">${rows}</div>
@@ -2587,10 +3365,10 @@ async function editButton(a, btn, ch) {
     } else {
         if (!fields.name || !fields.name_ko) return toastr.warning('한글과 영어 이름을 입력해 주십시오.');
         if (list.some((c,j) => i !== j && c.name === fields.name)) return toastr.warning('영어 이름이 중복됩니다.');
-        if (i < 0 && list.length >= 60) return toastr.warning('버튼은 최대 60개입니다.');
+        if (i < 0 && list.length >= MAX_COMMANDS) return toastr.warning(`버튼은 최대 ${MAX_COMMANDS}개입니다.`);
         if ([...form.querySelectorAll('input')].some(el => !el.checkValidity())) return toastr.warning('수치 범위를 확인해 주십시오.');
         const effects = Object.fromEntries(stats.filter(el => +el.value).map(el => [el.dataset.stat, +el.value]));
-        if (!Object.keys(effects).length) return toastr.warning('수치를 하나 이상 설정해 주십시오.');
+        if (!Object.keys(effects).length && !normCond(list[i]?.cond).cond && !(num(list[i]?.pain, 0) > 0)) return toastr.warning('수치를 하나 이상 설정해 주십시오.');
         list[i < 0 ? list.length : i] = { ...list[i], ...fields, cost: +fields.cost, cat, effects, mutual };
     }
     (store().options.customCmds ||= {})[mode] = list;
@@ -2608,7 +3386,7 @@ function cmdEditor(ch, g) {
     const stats = defaultTemplate(ch, 'ko', mode).stats.map((s) => `${s.id}(${s.name_ko || s.name})`).join(', ');
     const canApply = g && !g.ended && (g.board.mode === 'confine' ? 'confine' : 'free') === mode;
     return `<details class="tdc-group tdc-cmdedit" ${drafts.cmdJson !== null ? 'open' : ''}><summary>명령 버튼 고치기 (JSON) — ${mode === 'confine' ? '감금' : '자유'} 모드${custom ? ' · 직접 고친 목록 사용 중' : ''}</summary>
-  <p class="tdc-dim">버튼 목록은 최대 60개입니다.<br>${esc(CMD_FIELDS_HELP)}<br>쓸 수 있는 수치: ${esc(stats)}</p>
+  <p class="tdc-dim">버튼 목록은 최대 ${MAX_COMMANDS}개입니다.<br>${esc(CMD_FIELDS_HELP)}<br>${esc(CMD_RULES_HELP)}<br>${esc(CMD_SOURCES_HELP)}<br>${esc(COMMAND_CARE_HELP)}<br>${esc(FOLLOW_FIELDS_HELP)}<br>쓸 수 있는 수치: ${esc(stats)}</p>
   <textarea id="tdc-cmdjson" rows="10" spellcheck="false" ${busy ? 'disabled' : ''}>${esc(text)}</textarea>
   ${added ? `<button class="tdc-btn" data-a="cmdjson-import" ${busy ? 'disabled' : ''}>새 기본 버튼 가져오기 (${added})</button>` : ''}
   <div class="tdc-row"><button class="tdc-btn" data-a="cmdjson-save" ${busy ? 'disabled' : ''}>저장 (새 판부터)</button><button class="tdc-btn" data-a="cmdjson-reset" ${busy ? 'disabled' : ''}>기본값으로</button>${canApply ? `<button class="tdc-btn" data-a="cmdjson-apply" ${busy ? 'disabled' : ''}>진행 중인 판에도 적용</button>` : ''}</div>
@@ -2623,8 +3401,24 @@ function parseCmdJson(ch, mode) {
     // 판 정리 규칙으로 한 번 걸러서, 남는 버튼이 있는지 확인
     const tpl = defaultTemplate(ch, 'ko', mode);
     const checked = normalizeBoard({ ...tpl, commands: arr }, ch, 'ko', mode).commands;
-    if (!arr.length || arr.length > 60 || arr.some(c => typeof c?.name !== 'string' || !c.name.trim() || !tpl.stats.some(st => [st.id,st.name,st.name_ko].some(k => k && Number.isFinite(+c.effects?.[k]))))) throw new Error('버튼 1~60개에 이름과 수치 효과가 필요합니다.');
+    if (!arr.length || arr.length > MAX_COMMANDS || arr.some(c => typeof c?.name !== 'string' || !c.name.trim() ||
+        (!normCond(c.cond).cond && !(num(c.pain, 0) > 0) && !normSources(c).sources && !tpl.stats.some(st => [st.id,st.name,st.name_ko].some(k => k && Number.isFinite(+c.effects?.[k])))))) throw new Error(`버튼 1~${MAX_COMMANDS}개에 이름과 수치 또는 상태 효과가 필요합니다.`);
+    if (arr.some(c => c.sources !== undefined && (typeof c.sources !== 'object' || Array.isArray(c.sources) || Object.keys(c.sources).some(k => !Object.hasOwn(SOURCE_KINDS, k)))))
+        throw new Error(`sources에는 ${Object.keys(SOURCE_KINDS).join('·')}만 쓸 수 있습니다.`);
+    if (arr.some(c => c.careLevel !== undefined && !['light', 'normal'].includes(c.careLevel))) throw new Error('careLevel은 light 또는 normal을 입력해 주십시오.');
     if (checked.length !== arr.length) throw new Error('버튼 이름과 수치 효과를 확인해 주십시오.');
+    const names = new Set();
+    for (const c of checked) {
+        if (names.has(c.name)) throw new Error(`영어 버튼 이름이 중복됩니다 (${c.name}). 이름은 최대 24자까지 적용됩니다.`);
+        names.add(c.name);
+    }
+    for (const c of toolCommands({ board: { ...tpl, commands: checked } })) names.add(c.name);
+    for (const [i, c] of checked.entries()) {
+        if (arr[i].followAfter === undefined) continue;
+        if (!c.followAfter) throw new Error(`${c.name}의 followAfter에 선행 버튼의 영어 이름을 입력해 주십시오.`);
+        const missing = c.followAfter.filter(name => !names.has(name));
+        if (missing.length) throw new Error(`${c.name}의 선행 버튼을 찾을 수 없습니다 (${missing.join(', ')}).`);
+    }
     return { arr, kept: checked.length };
 }
 
@@ -2647,16 +3441,31 @@ function resetCmdJson() {
     drafts.cmdJson = null; save(); render();
 }
 
-function applyCmdJson(ch, g) {
-    if (!g || g.ended) return;
+async function applyCmdJson(ch, g) {
+    if (!g || g.ended || busy) return;
     const mode = g.board.mode === 'confine' ? 'confine' : 'free';
     try {
         const { arr } = parseCmdJson(ch, mode);
-        if (!confirm('이 버튼 목록을 진행 중인 판에 적용하시겠습니까?')) return;
-        g.board.commands = normalizeBoard({ ...g.board, commands: arr }, ch, g.lang, mode).commands;
-        g.board.customCommands = drafts.cmdJson !== null || !!customCmds(mode);
-        g.board.cmdVer = CMD_VER; g.board.costVer = COST_VER;
-        persist(g); render();
+        const upgrade = !newRules(g);
+        if (!confirm(upgrade
+            ? '이 판은 업데이트 전에 시작해 구판 판정을 쓰고 있습니다.\n버튼 목록을 적용하면 다음 행동부터 새 판정(원천·구슬·순종 정산)으로 바뀝니다. 지금까지의 수치·각인·기록은 그대로 이어집니다.\n적용하시겠습니까?'
+            : '이 버튼 목록을 진행 중인 판에 적용하시겠습니까?')) return;
+        const commands = normalizeBoard({ ...g.board, commands: arr }, ch, g.lang, mode).commands;
+        const board = { ...g.board, commands, customCommands: drafts.cmdJson !== null || !!customCmds(mode), cmdVer: CMD_VER, costVer: COST_VER };
+        // 구판 → 신판 전환: 관계 소질을 신판 표기로 옮기고 이후 행동부터 새 판정을 쓴다
+        const switched = upgrade ? { rulesVersion: RULES_VER, relationTraitsMigrated: true,
+            ...(g.relationshipTrait === 'attachment' ? { romanticAffection: true } : {}),
+            ...(g.relationshipTrait === 'trust' ? { deepTrust: true } : {}) } : {};
+        const staged = { ...g, board, ...switched };
+        busy = true; render();
+        try {
+            const commit = persist(staged).then(saved => {
+                if (saved) Object.assign(g, { board, updated: staged.updated, ...switched });
+                return saved;
+            });
+            progressCommits.set(g, commit);
+            if (!await commit) return;
+        } finally { progressCommits.delete(g); busy = false; render(); }
         toastr.success('진행 중인 판에 적용했습니다.', '10일 챌린지');
     } catch (err) { toastr.error(err.message, '10일 챌린지'); }
 }
@@ -2688,7 +3497,7 @@ async function enterKey(code = drafts.admin, adminOnly = false) {
     if (busy) return;
     const m = store();
     let h = '';
-    try { h = await sha256(code.trim()); } catch (err) { console.warn('[10일 챌린지] 코드 확인 실패', err); }
+    try { h = await keyHash(code.trim()); } catch (err) { console.warn('[10일 챌린지] 코드 확인 실패', err); }
     if (!adminOnly && h === SPICY_HASH) { m.spicy = true; m.spicyKey = true; drafts.admin = ''; drafts.keyOpen = false; save(); toastr.success('설정을 활성화했습니다.', '10일 챌린지'); render(); return; }
     if (h === REVERSE_HASH || h === ADMIN_HASH) {
         if (h === REVERSE_HASH && m.admin) restoreAdminWallet(m);
@@ -2738,6 +3547,15 @@ function onInput(e) {
 
 async function onChange(e) {
     if (resettingAll) return;
+    if (e.target.id === 'tdc-morning') {
+        const o = store().options; o.morningScene = e.target.checked; save(); render();
+        return;
+    }
+    if (e.target.id === 'tdc-force-next') {
+        if (!busy) { drafts.forceNext = e.target.checked; render(); }
+        root?.querySelector('#tdc-force-next')?.focus({ preventScroll: true });
+        return;
+    }
     if (e.target.matches('[name="item-kind"]')) {
         for (const section of e.target.closest('[data-item-form]').querySelectorAll('[data-item-kind]')) {
             section.hidden = !section.dataset.itemKind.split(' ').includes(e.target.value);
@@ -2792,6 +3610,7 @@ async function onChange(e) {
         render();
     }
     if (id === 'tdc-char') {
+        drafts.forceNext = false;
         drafts.cmdJson = null;
         selectChar(e.target.value);
         picking = true;
@@ -2839,7 +3658,21 @@ function render() {
     const setupScroll = root.querySelector('.tdc-setup')?.scrollTop ?? 0;
     const cmdsScroll = root.querySelector('.tdc-cmds')?.scrollTop ?? 0;
     const expanded = new Set([...root.querySelectorAll('.tdc-menu details[open]')].map(el => el.querySelector('summary')?.textContent));
-    root.innerHTML = `<div class="tdc-win">${inner}${shopOpen ? renderShop() : ''}</div>`;
+    const followMenus = new Set([...root.querySelectorAll('.tdc-follow-menu[open]')].map(el => el.querySelector('summary')?.textContent));
+    const endingsScroll = root.querySelector('.tdc-endings')?.scrollTop ?? 0;
+    const endingsExpanded = new Set([...root.querySelectorAll('[data-ending][open]')].map(el => el.dataset.ending));
+    root.innerHTML = `<div class="tdc-win">${inner}${shopOpen ? renderShop() : ''}${endingsOpen ? renderEndingLibrary() : ''}</div>`;
+    if (endingsOpen) {
+        for (const entry of root.querySelectorAll('[data-ending]')) entry.open = endingsExpanded.has(entry.dataset.ending);
+        for (const choices of root.querySelectorAll('[data-history]')) {
+            const history = store().endings[choices.dataset.history]?.choices || [];
+            const fill = () => { if (choices.parentElement.open && !choices.textContent) choices.textContent = history.join('\n'); };
+            choices.parentElement.ontoggle = fill;
+            fill();
+        }
+        const panel = root.querySelector('.tdc-endings');
+        if (panel) panel.scrollTop = endingsScroll;
+    }
     const avatar = root.querySelector('.tdc-ava');
     if (avatar) {
         avatar.onerror = () => { avatar.hidden = true; };
@@ -2848,12 +3681,8 @@ function render() {
     for (const el of root.querySelectorAll('.tdc-menu details')) {
         if (expanded.has(el.querySelector('summary')?.textContent)) el.open = true;
     }
-    for (const el of root.querySelectorAll('[data-history]')) {
-        const fill = () => {
-            if (el.parentElement.open && !el.textContent) el.textContent = store().endings[el.dataset.history].choices.join('\\n');
-        };
-        el.parentElement.ontoggle = fill;
-        fill();
+    for (const el of root.querySelectorAll('.tdc-follow-menu')) {
+        if (followMenus.has(el.querySelector('summary')?.textContent)) el.open = true;
     }
     fitCommandRows();
     const logEl = root.querySelector('.tdc-log');
@@ -3073,7 +3902,7 @@ function roomStatus(g) {
     const c = condOf(g);
     const night = escapeChance(g, true);
     const risk = riskLabel(night);
-    const status = g.ended ? '종료' : g.escapeNear ? '다음엔 탈출' : g.day < ESCAPE_FROM_DAY
+    const status = g.ended ? '종료' : g.day < ESCAPE_FROM_DAY
         ? (escapeSigns(g) ? '준비 기색' : `${ESCAPE_FROM_DAY}일째부터`) : risk + (clueOn() ? ` ${pctTxt(night)}` : '');
     const chances = !g.ended && night && clueOn()
         ? ` · 행동 ${pctTxt(escapeChance(g))} · 밤 ${pctTxt(night)} · 시도 시 성공 ${pctTxt(escapeSuccess(g))}` : '';
@@ -3118,31 +3947,53 @@ const oldRoomActions = new Map([
 ]);
 
 function upgradeBoard(g, ch) {
-    const customized = g.board.customCommands ?? !!customCmds(g.board.mode);
-    if (g.board.mode === 'confine' && !customized && !g.board.roomActionsUpdatedV2) {
-        const defaults = defaultCmdsFor(ch, 'confine');
-        g.board.commands = g.board.commands.map(cmd => {
-            const previous = oldRoomActions.get(cmd.name);
-            if (!previous || cmd.name_ko !== previous[0]) return cmd;
-            if (g.board.commands.some(other => other.name === previous[1])) return cmd;
-            return defaults.find(c => c.name === previous[1]);
-        });
-        g.board.roomActionsUpdatedV2 = true;
-        persist(g);
+    const b = g.board;
+    const customized = b.customCommands ?? !!customCmds(b.mode);
+    let changed = Object.hasOwn(b, 'sheetMigrated') || Object.hasOwn(b, 'roomActionsUpdatedV2');
+    delete b.sheetMigrated;
+    delete b.roomActionsUpdatedV2;
+    if (b.commands.some(cmd => REMOVED_ROOM_MOVES.has(cmd?.name))) {
+        b.commands = b.commands.filter(cmd => !REMOVED_ROOM_MOVES.has(cmd?.name));
+        changed = true;
     }
-    const old = g.board.stats.find(st => st.id === 'resignation');
-    if (old?.name_ko === '체념') old.name_ko = '굴복';
-    const missing = relationshipStats(ch).filter(([id]) => !g.board.stats.some(st => st.id === id));
+    if (b.mode === 'confine' && newRules(g) && !g.relationTraitsMigrated) {
+        if (g.relationshipTrait === 'attachment') g.romanticAffection = true;
+        if (g.relationshipTrait === 'trust') g.deepTrust = true;
+        g.relationTraitsMigrated = true;
+        changed = true;
+    }
+    if (b.mode === 'confine' && newRules(g) && !customized && !b.sourceDefaultsAdjusted) {
+        adjustConfineDefaults(b.commands);
+        b.sourceDefaultsAdjusted = true;
+        changed = true;
+    }
+    if (b.mode === 'confine' && !customized && (b.roomActionsVersion ?? 0) < 3) {
+        const defaults = new Map(defaultCmdsFor(ch, 'confine').map(cmd => [cmd.name, cmd]));
+        const present = new Set(b.commands.map(cmd => cmd.name));
+        b.commands = b.commands.flatMap(cmd => {
+            const previous = oldRoomActions.get(cmd.name);
+            if (!previous || cmd.name_ko !== previous[0]) return [cmd];
+            const replacement = defaults.get(previous[1]);
+            if (!replacement) return [cmd];
+            if (present.has(replacement.name)) return [];
+            present.add(replacement.name);
+            return [replacement];
+        });
+        b.roomActionsVersion = 3;
+        changed = true;
+    }
+    const old = b.stats.find(st => st.id === 'resignation');
+    if (old?.name_ko === '체념') { old.name_ko = '굴복'; changed = true; }
+    const missing = relationshipStats(ch).filter(([id]) => !b.stats.some(st => st.id === id));
     if (missing.length) {
         const template = defaultTemplate(ch, g.lang, g.board.mode);
         for (const [id] of missing) {
             const stat = template.stats.find(st => st.id === id);
-            g.board.stats.push(stat);
+            b.stats.push(stat);
             g.values[id] ??= stat.start;
         }
-        persist(g);
+        changed = true;
     }
-    const b = g.board;
     if ((g.tailClean || 0) < 2) { // 예전 장면에 붙은 상태창·떼지 못한 태그 정리 (한 번만)
         for (const e of g.log) if (e.text) {
             const t = takeGist(e.text);
@@ -3151,24 +4002,26 @@ function upgradeBoard(g, ch) {
             if (t.outfit) setOutfit(g, t.outfit);
             if (e.ko) e.ko = takeGist(e.ko).text;
         }
-        g.tailClean = 2; persist(g);
+        g.tailClean = 2; changed = true;
     }
-    // 예전 판: 명령 비용 2배로 (한 번만)
     // 체력 2배를 했던 판(costVer 2)은 원래 값으로 되돌림
     if ((b.costVer || 1) < COST_VER) {
         if (b.costVer === 2) for (const c of b.commands) c.cost = Math.max(0, Math.round(c.cost / 2));
-        b.costVer = COST_VER; persist(g);
+        b.costVer = COST_VER; changed = true;
     }
     const meal = b.commands.find(c => c.name === 'Bring a meal' && c.name_ko === '식사 가져다주기');
     if (meal && !customized && b.mode === 'confine') {
         meal.name_ko = '보통의 식사';
-        if (b.commands.length < 60 && !b.commands.some(c => c.name === 'Simple meal')) {
+        if (b.commands.length < MAX_COMMANDS && !b.commands.some(c => c.name === 'Simple meal')) {
             const simple = defaultCmdsFor(ch, 'confine').find(c => c.name === 'Simple meal');
             b.commands.splice(b.commands.indexOf(meal), 0, simple);
         }
-        persist(g);
+        changed = true;
     }
-    if ((b.cmdVer || 1) >= CMD_VER) return;
+    if ((b.cmdVer || 1) >= CMD_VER) {
+        if (changed) persist(g);
+        return;
+    }
     const mode = b.mode === 'confine' ? 'confine' : 'free';
     const fresh = normalizeBoard(defaultTemplate(ch, g.lang, mode), ch, g.lang, mode).commands;
     if (!customized) {
@@ -3183,7 +4036,7 @@ function upgradeBoard(g, ch) {
         if (mode === 'confine') b.commands = b.commands.filter(c => c.name !== 'Set firm terms' || c.name_ko !== '단호하게 규칙 알리기');
         const kiss = b.commands.find(c => c.name === 'Kiss' && c.name_ko === '키스하기' && c.desc === 'Kiss them');
         if (kiss) Object.assign(kiss, fresh.find(c => c.name === 'Kiss'));
-        b.commands.push(...missingDefaults(b.commands, fresh, 'name').slice(0, Math.max(0, 60 - b.commands.length)));
+        b.commands.push(...missingDefaults(b.commands, fresh, 'name').slice(0, Math.max(0, MAX_COMMANDS - b.commands.length)));
     }
     b.cmdVer = CMD_VER;
     persist(g);
@@ -3194,6 +4047,7 @@ const TOGGLE_CMDS = {
     'Tie their hands': (c) => !c.bound, 'Untie their hands': (c) => c.bound,
     'Tie them up completely': (c) => !c.full, 'Untie their legs': (c) => c.full,
     'Gag them': (c) => !c.gag, 'Remove the gag': (c) => c.gag,
+    'Blindfold them': (c) => !c.blind, 'Remove the blindfold': (c) => c.blind,
 };
 function lastPlayableAction(g) {
     return g.log.findLast(entry => entry.kind === 'act' || entry.kind === 'rest' || entry.ending);
@@ -3204,17 +4058,16 @@ function cmdShown(g, c) {
         if (SECURITY_ACTIONS.has(c.name) && [...SECURITY_ACTIONS].some(name => g.used?.[name])) return false;
         if (c.name === 'Tidy up the room' && g.used?.[c.name]) return false;
     }
-    const parent = FOLLOW_UPS[c.name];
-    if (typeof parent === 'string') {
+    const parents = followUpParents(c);
+    if (parents.length) {
         const last = lastPlayableAction(g);
-        if (last?.commandKey !== parent || last.day !== g.day || last.error || !['ok', 'crit'].includes(last.result)) return false;
+        if (!last || !parents.includes(last.commandKey) || last.day !== g.day || last.error || !['ok', 'crit'].includes(last.result)) return false;
     }
     if (isMutualAction(c) && c.name !== 'Make a small promise' && (g.cond?.bound || g.cond?.full || g.cond?.gag)) return false;
     if (c.name === 'Offer an alternative') {
         const last = lastPlayableAction(g);
         if (last?.result !== 'refused' || last.error || last.day !== g.day || last.commandKey === c.name) return false;
     }
-    if (Object.hasOwn(ROOM_MOVES, c.name) && g.roomSpot === ROOM_MOVES[c.name]) return false;
     if (g.board.reverseRoles && catOf(c) === 'violence') return false;
     if (missingTool(g, c)) return false; // 도구가 없으면 버튼 자체가 없음
     if (spicyLocked(c)) return false;
@@ -3228,8 +4081,9 @@ function renderGame(g, ch) {
     const talents = allTalents(g);
     const orderByReceptiveness = val(g, 'affection') < 30;
     const cmdItems = allCmds(g).map((original, i) => {
-        const c = resolveForce(g, original);
-        if (!cmdShown(g, c)) return null;
+        const base = resolveForce(g, original);
+        if (!cmdShown(g, base)) return null;
+        const c = buttonCommand(g, original);
         const locked = commandRequirements(g, c).filter(([id, min]) => (g.values[id] ?? 0) < min);
         const lockTxt = locked.map(([id, min]) => `${statKoName(b, id)} ${min}`).join(', ');
         const cost = costOf(g, c);
@@ -3238,16 +4092,34 @@ function renderGame(g, ch) {
         const odds = commandOdds(g, c);
         const eye = clueOn();
         const cv = isViolent(c) && b.mode === 'confine' && b.temper ? (() => { const fx = { ...c.effects }; temperShift(g, fx); return { ...c, effects: fx }; })() : c; // 성향 반영해서 보여줌
-        const eff = eye ? expectRange(g, cv, odds) : Object.entries(cv.effects).filter(([, d]) => d).map(([id, d]) => `${statKoName(b, id)}${d > 0 ? '↑' : '↓'}`).join(' ');
+        const forced = hasForceEffects(g, c);
+        const effects = { ...cv.effects };
+        const sourced = sourceRules(g) && !!c.sources;
+        if (forced) applyForceEffects(g, effects, false, c.sources?.fear ? ['fear'] : []);
+        const convertsFear = b.mode === 'confine' && newRules(g) && effects.fear > 0;
+        if (convertsFear) convertActionSources(g, effects, forced, false);
+        if (sourced) { // 원천값은 변환 뒤 방향만 표시
+            if (c.sources.fear) for (const id of ['fear', 'resignation', 'resentment']) addD(effects, id, 1);
+            if (c.sources.affection) addD(effects, 'affection', 1);
+        }
+        // 강제 보정은 주사위 이후에 적용되므로 보정 방향만 표시한다.
+        const eff = eye && !forced && !convertsFear && !sourced ? expectRange(g, cv, odds) : Object.entries(effects).filter(([id, d]) => d && has(g, id) && (b.mode !== 'confine' || id !== 'obedience'))
+            .map(([id, d]) => `${statKoName(b, id)}${d > 0 ? '↑' : '↓'}`).join(' ');
         const controlOdds = verbalControl(g, c) ? ` · 따르지 않음 ${pctTxt(controlResistanceChance(g, odds.score))}` : '';
         const oddsTxt = `${c.force ? '강제 · ' : ''}반응 ${reactKo(odds.score)}${eye ? ` · 거절 ${pctTxt(odds.refuse)} · 대성공 ${pctTxt(odds.crit)}${controlOdds}` : ''}`;
         const limit = g.board.mode !== 'confine' ? '' : SECURITY_ACTIONS.has(c.name)
             ? ' · 보안 행동 합산 하루 1회' : c.name === 'Tidy up the room' ? ' · 하루 1회' : '';
-        const tip = [ko(c, 'desc'), eff,
+        const conditions = b.mode === 'confine' ? Object.entries(c.cond?.deltas ?? {}).map(([key, delta]) =>
+            `${CONDITION_DELTA_LABELS[key]} ${delta > 0 ? '+' : ''}${delta}`).join(' · ') : '';
+        const tip = [ko(c, 'desc'), c.forceFromToggle ? '강제 행동으로 시도합니다.' : '', eff, conditions,
             `체력 ${cost}${limit}`, oddsTxt, locked.length ? `필요: ${lockTxt}` : '', tool ? `${tool.name_ko}이(가) 필요합니다.` : ''].filter(Boolean).join('\n');
-        return { cat: inToolRow(c) ? 'tool' : Object.hasOwn(FOLLOW_UPS, c.name) ? 'follow' : catOf(c),
-            limited: !!(locked.length || noSta || tool || odds.refuse >= 1), force: !!c.force, chance: 1 - odds.refuse,
-            html: `<button class="tdc-cmd ${locked.length || tool ? 'locked' : ''}" data-a="cmd" data-i="${i}" ${busy || noSta || tool || g.ended ? 'disabled' : ''} title="${esc(tip)}">
+        const rankOdds = c.forceFromToggle ? commandOdds(g, base) : odds;
+        const rankLimited = c.forceFromToggle
+            ? commandRequirements(g, base).some(([id, min]) => val(g, id) < min) || g.stamina < costOf(g, base) || rankOdds.refuse >= 1
+            : locked.length || noSta || rankOdds.refuse >= 1;
+        return { cat: inToolRow(c) && !c.followGroup ? 'tool' : followUpParents(c).length ? 'follow' : catOf(c), followGroup: c.followGroup,
+            limited: !!(rankLimited || tool), force: !!base.force, chance: 1 - rankOdds.refuse,
+            html: `<button class="tdc-cmd ${locked.length || tool ? 'locked' : ''}${c.forceFromToggle ? ' tdc-force-preview' : ''}" data-a="cmd" data-i="${i}" ${busy || noSta || tool || g.ended || !cmdShown(g, c) ? 'disabled' : ''} title="${esc(tip)}">
   <span class="tdc-cmd-name"><span class="tdc-cmd-label">${esc(ko(c, 'name'))}</span><small class="tdc-cost">${cost}</small></span>
   ${eye ? `<span class="tdc-cmd-eye">${odds.refuse >= 0.005 ? `거절 ${pctTxt(odds.refuse)} · ` : ''}${esc(eff)}</span>` : ''}
   <span class="tdc-cmd-sub">${esc(eff)}<br>${esc(oddsTxt)}${locked.length ? `<br>필요: ${esc(lockTxt)}` : ''}${tool ? `<br>필요: ${esc(tool.name_ko)} (상점)` : ''}</span></button>` };
@@ -3261,8 +4133,18 @@ function renderGame(g, ch) {
         const friendly = groups.slice(1, 4).sort((a, b) => b.firstChance - a.firstChance);
         groups.splice(1, friendly.length, ...friendly);
     }
-    const cmds = groups.map(({ label, buttons }) => buttons.length
-        ? `<div class="tdc-cat">${label}</div>${buttons.map(x => x.html).join('')}` : '').join('');
+    const cmds = groups.map(({ label, buttons }) => {
+        if (!buttons.length) return '';
+        const menus = new Map();
+        const plain = [];
+        for (const button of buttons) {
+            if (!button.followGroup) { plain.push(button.html); continue; }
+            if (!menus.has(button.followGroup)) menus.set(button.followGroup, []);
+            menus.get(button.followGroup).push(button.html);
+        }
+        const grouped = [...menus].map(([name, items]) => `<details class="tdc-follow-menu"><summary>${esc(name)}</summary><div>${items.join('')}</div></details>`).join('');
+        return `<div class="tdc-cat">${label}</div>${plain.join('')}${grouped}`;
+    }).join('');
     const toolList = cmdItems.filter((x) => x && x.cat === 'tool');
     const invItems = shopList().filter((it) => (it.kind === 'gift' || it.kind === 'potion') && owns(it.id)); // 산 선물·약은 맨 아래
     const toolCmds = toolList.length ? `<div class="tdc-cat">도구</div>${toolList.map((x) => x.html).join('')}` : '';
@@ -3290,7 +4172,7 @@ function renderGame(g, ch) {
 ${gameHeader(ch, ko(b, 'title'), `<span title="${esc(timing + (g.lang === 'en' ? ' · 영어' : ''))}">${timing}</span><span class="tdc-meta-secondary" title="${esc(roles)}">${esc(roles)}</span>`, true)}
 <div class="tdc-body">
   <div class="tdc-side">
-    <div class="tdc-sta" title="${esc(cast.target)}의 체력입니다. 하루를 마치면 회복합니다."><span>${esc(cast.target)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><button class="tdc-btn tdc-primary tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가고 체력을 회복합니다.">하루 마치기</button></div>
+    <div class="tdc-sta" title="${esc(cast.target)}의 체력입니다. 하루를 마치면 회복합니다."><span>${esc(cast.target)} 체력</span><div class="tdc-bar sta"><i style="width:${sta}%"></i></div><span class="tdc-num">${g.stamina}</span><label class="tdc-check tdc-morning"><input type="checkbox" id="tdc-morning" ${o.morningScene ? 'checked' : ''} ${busy ? 'disabled' : ''}> 아침</label><button class="tdc-btn tdc-primary tdc-rest" data-a="rest" ${busy || g.ended ? 'disabled' : ''} title="다음 날로 넘어가고 체력을 회복합니다.">하루 마치기</button></div>
     ${b.escape ? roomStatus(g) : ''}
     ${condSide(g)}
     <div class="tdc-status-grid">${visibleStats(g).filter(s => s.id !== b.escape?.guard).map(s => bar(s, g.values[s.id])).join('')}</div>
@@ -3299,10 +4181,11 @@ ${gameHeader(ch, ko(b, 'title'), `<span title="${esc(timing + (g.lang === 'en' ?
   <div class="tdc-log">${log}${busy && !translatingId ? '<div class="tdc-entry"><div class="tdc-dim">쓰는 중…</div></div>' : ''}</div>
 </div>
 ${o.cmdHide ? '' : `<div class="tdc-cmds">${cmds}${toolCmds}${invItems.length ? '<div class="tdc-cat">가진 선물 · 약</div>' : ''}
-  ${invItems.map((it) => `<button class="tdc-cmd item" data-a="item" data-k="${esc(it.id)}" ${busy || g.ended ? 'disabled' : ''} title="${esc(it.desc_ko)}"><span class="tdc-cmd-name">${esc(it.name_ko)} ×${store().inv[it.id]}<small class="tdc-cost ${it.kind === 'gift' ? '' : 'gain'}">${it.kind === 'gift' ? GIFT_COST : `+${it.amount ?? 50}`}</small></span><span class="tdc-cmd-sub">${esc(it.desc_ko)}</span></button>`).join('')}
+  ${invItems.map((it) => `<button class="tdc-cmd item" data-a="item" data-k="${esc(it.id)}" ${busy || g.ended ? 'disabled' : ''} title="${esc(it.ring && ringBlocked(g) ? ringBlocked(g) : it.desc_ko)}"><span class="tdc-cmd-name">${esc(it.name_ko)} ×${store().inv[it.id]}<small class="tdc-cost ${it.kind === 'gift' ? '' : 'gain'}">${it.kind === 'gift' ? GIFT_COST : `+${it.amount ?? 50}`}</small></span><span class="tdc-cmd-sub">${esc(it.desc_ko)}</span></button>`).join('')}
 </div>`}
+${!g.ended && !o.cmdHide && newRules(g) ? `<label class="tdc-check tdc-force-next" title="다음 행동 버튼 한 번에 적용합니다."><input type="checkbox" id="tdc-force-next" ${drafts.forceNext ? 'checked' : ''} ${busy ? 'disabled' : ''}> 강제 행동</label>` : ''}
 ${g.ended ? `<div class="tdc-free"><button class="tdc-btn danger" data-a="reset" ${busy ? 'disabled' : ''}>처음부터</button><button class="tdc-btn" data-a="switch" ${busy ? 'disabled' : ''}>첫 화면으로</button></div>` : ''}
-<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button><input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : cast.reverse ? '캐릭터 행동 지시' : '행동 지시'}" title="${g.ended ? '' : `행동을 직접 입력합니다. 예상 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary" data-a="free" ${busy || g.ended ? 'disabled' : ''}>하기</button>${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt ${o.autoTrans ? 'on' : ''}" data-a="autotrans" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 새 장면을 자동 번역합니다.">번역${o.autoTrans ? ' 자동' : ''}</button>` : ''}</div>
+<div class="tdc-free" ${g.ended ? 'hidden' : ''}><button class="tdc-tog" data-a="cmdhide" title="명령 버튼 ${o.cmdHide ? '펼치기' : '접기'}">${o.cmdHide ? '▴' : '▾'}</button><input id="tdc-free" value="${esc(drafts.free)}" placeholder="${g.ended ? '게임 끝' : cast.reverse ? '캐릭터 행동 지시' : '행동 지시'}" title="${g.ended ? '' : `행동을 직접 입력합니다. 예상 반응 ${esc(freeOddsTxt(g))}`}" ${busy || g.ended ? 'disabled' : ''}><button class="tdc-btn tdc-primary tdc-send" data-a="free" title="전송" aria-label="전송" ${busy || g.ended ? 'disabled' : ''}>➤</button>${g.lang === 'en' ? `<button class="tdc-tog tdc-tog-txt tdc-trans ${o.autoTrans ? 'on' : ''}" data-a="autotrans" aria-pressed="${o.autoTrans ? 'true' : 'false'}" title="자동 번역 ${o.autoTrans ? '끄기' : '켜기'} — 새 장면을 자동 번역합니다.">자동<br>번역</button>` : ''}</div>
 ${menuOpen ? renderMenu(g) : ''}`;
 }
 
@@ -3329,6 +4212,7 @@ function renderMenu(g) {
   <label>연결 프로필</label>${profileSelect('tdc-profile', o.profile, '실리 메인 API (지금 연결된 것)')}
   <label>프리셋</label>${presetSelect()}
   <label>AI에 보내는 양</label>${ctxSelect()}
+  <p class="tdc-dim">하루 마치기 옆 [아침]을 켜면 하루를 마칠 때 다음 날 아침 장면을 써 줍니다 (AI 호출 1회 추가). 끄면 날짜만 넘어갑니다.</p>
   ${g.lang === 'en' ? transSettings() : translationEditor()}
   ${library(currentChar(), g)}
   ${buttonPanel(currentChar(), g)}${itemPanel()}${adminBox(currentChar(), g)}
@@ -3374,6 +4258,9 @@ async function onClick(e) {
     if (a.startsWith('shopitem-')) return editShopItem(a, btn, ch);
     if (a.startsWith('button-')) return editButton(a,btn,ch);
     switch (a) {
+        case 'endings-open': endingsOpen = true; render(); break;
+        case 'endings-close': endingsOpen = false; render(); break;
+        case 'ending-delete': if (!busy) deleteEnding(btn.dataset.k); break;
         case 'scan': case 'sheet-0': case 'sheet-1': case 'sheet-2':
             await manageLibrary(a, btn, ch, g); break;
         case 'close': close(); break;
@@ -3403,7 +4290,7 @@ async function onClick(e) {
             if (!removed) { render(); toastr.error('이 캐릭터의 진행을 삭제하지 못했습니다. 다시 시도해 주십시오.', '10일 챌린지'); break; }
             picking = true; render();
             toastr.success(`${ch.name}의 내용을 초기화했습니다.`, '10일 챌린지'); break;
-        case 'switch': picking = true; menuOpen = false; editOpen = false; render(); break;
+        case 'switch': picking = true; menuOpen = false; editOpen = false; drafts.forceNext = false; render(); break;
         case 'back':
             if (!g || g.ended) break;
             if (!store().sheets?.[sheetKey(ch)]) {
@@ -3426,7 +4313,7 @@ async function onClick(e) {
         case 'shopjson-import': importNewShopItems(); break;
         case 'shopjson-reset': resetShopJson(); break;
         case 'cmdjson-reset': resetCmdJson(); break;
-        case 'cmdjson-apply': applyCmdJson(ch, g); break;
+        case 'cmdjson-apply': await applyCmdJson(ch, g); break;
         case 'fav': toggleFav(btn.dataset.kind === 'persona' ? 'persona' : 'char', btn.dataset.k); render(); break;
         case 'key': await enterKey(); break;
         case 'admin-key': {
@@ -3478,7 +4365,7 @@ async function onClick(e) {
             const last = g && g.log[g.log.length - 1];
             if (!last || last.ending !== 'pending' || g.reward) break;
             g.log.pop();
-            await doEnding(g, ch, !!last.early);
+            await doEnding(g, ch, !!last.early, last.route === 'engagement' ? 'engagement' : '');
             break;
         }
     }
@@ -3529,11 +4416,14 @@ async function doSetup(ch) {
         const adm = store();
         if (adm.admin && Number.isFinite(adm.adminAff)) for (const st of board.stats) if (!st.negative && isAffectionStat(st)) st.start = clamp(adm.adminAff, st.min ?? 0, 100);
         board.cmdVer = CMD_VER; board.costVer = COST_VER;
+        board.roomActionsVersion = 3;
+        board.sourceDefaultsAdjusted = true;
         board.customCommands = !!custom;
         if (omitCardRelationship(ch)) board.noRelation = true;
         if (reverseAvailable(ch) && o.reverseRoles) board.reverseRoles = true;
         await prepareSheets(ch, persona, board);
         g = newGame(ch, board, lang, persona.id);
+        g.relationTraitsMigrated = true;
         games.set(ch.avatar, g);
         syncIndex(ch.avatar, g);
         selectChar(ch.avatar); picking = false;
@@ -3568,7 +4458,7 @@ function newEntry(g, fields) {
     return entry;
 }
 
-async function narrate(g, ch, entry, header, extra = '') {
+async function narrate(g, ch, entry, header, extra = '', deferSave = false) {
     entry.header = header; entry.extra = extra;
     busy = true; render();
     try {
@@ -3582,8 +4472,8 @@ async function narrate(g, ch, entry, header, extra = '') {
         console.error('[10일 챌린지]', err);
         entry.error = err.message || String(err);
     }
-    busy = false; persist(g); render();
-    if (!entry.ending) await autoTranslate(g, ch, entry); // 엔딩은 태그를 뗀 뒤에 번역
+    if (!deferSave) { busy = false; persist(g); render(); }
+    if (!entry.ending) await autoTranslate(g, ch, entry, deferSave); // 엔딩은 태그를 뗀 뒤에 번역
 }
 
 function pushLog(g, entry) {
@@ -3602,8 +4492,15 @@ async function afterAction(g, ch, newDay) {
     let decay = '';
     const considerate = g.kindToday && !g.violence;
     const marksBeforeNight = { ...g.marks };
+    const traitBefore = { trait: g.relationshipTrait || '', romance: !!g.romanticAffection, trust: !!g.deepTrust };
     const night = nightDrift(g); // 밤사이 수치 연동 (배고픔·청결이 쌓이기 전 상태 기준)
     const nr = applyDeltas(g, night.deltas);
+    if (newRules(g)) settleJewels(g);
+    const obedience = newRules(g) ? settleObedience(g) : null;
+    if (obedience) {
+        nr.changes.push(...obedience.changes);
+        nr.events.push(...obedience.events);
+    }
     recordMarkTransitions(g, marksBeforeNight, prevDay);
     settleRelationshipDay(g, prevDay, considerate);
     if (g.board.mode === 'confine') {
@@ -3619,6 +4516,13 @@ async function afterAction(g, ch, newDay) {
     }
     pushLog(g, { kind: 'day', day: g.day, slot: 0, action: `── ${g.day}일째 ──`, changes: `체력 +${g.lastRecovery ?? 0}${g.lastRecoveryPct ? ` (기본 ${NIGHT_BASE} + 남은 칸의 ${g.lastRecoveryPct}%)` : ''} → ${g.stamina}${decay}${nr.changes.length ? ` · 밤사이: ${describeChanges(g, nr.changes)}` : ''}${night.notes.length ? ` (${night.notes.join(', ')})` : ''}` });
     addEvents(g, { day: g.day, slot: 0 }, nr.events);
+    // 아침 장면용: 밤 정산 결과 (수치 대신 분위기로 바꿔 AI에 넘긴다)
+    g.lastNight = {
+        changes: nr.changes.map(({ id, before, after }) => ({ id, before, after })),
+        marks: Object.keys(MARKS).map(id => ({ id, before: marksBeforeNight[id] || 0, after: markOf(g, id) })).filter(m => m.before !== m.after),
+        obedienceUp: !!obedience?.changes?.length,
+        trait: { before: traitBefore, after: { trait: g.relationshipTrait || '', romance: !!g.romanticAffection, trust: !!g.deepTrust } },
+    };
     persist(g); render();
     const sum = summarizeDay(g, ch, prevDay); // AI 줄에 들어가서 차례대로 실행됨
     if (g.board.dayLimit && g.day > g.board.dayLimit) {
@@ -3644,9 +4548,32 @@ function receptiveText(score) {
 function actionHeader(g, entry, cmd, score, writtenAction = '') {
     const mood = score === undefined ? '' : `\n[Character's receptiveness to this, from their current stats] ${receptiveText(score)}${cmd.force ? ' (the attempt takes place; follow the stated response)' : ''}`;
     const response = CONTROL_RESPONSES[entry.reaction];
-    const result = response ? `The action occurred. The character ${response.en}.` : RESULT_EN[entry.result];
+    const result = response ? `${cmd.forceFromToggle ? 'The demand was made.' : 'The action occurred.'} The character ${response.en}.` : RESULT_EN[entry.result];
     const detail = writtenAction ? `\n[Player wording, interpret as the chosen action] ${writtenAction}` : '';
-    return `[Action] ${cmd.name} — ${cmd.desc}${detail}\n[Result] ${result}${mood}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
+    const pressure = cmd.forceFromToggle && !cmd.wasForce && !roomOnlyAction(g, cmd) ? `\n[Approach] The acting character presses for ${cmd.cond?.feed || cmd.cond?.snack ? 'the other character to eat' : 'the same action or cooperation'}.` : '';
+    const completion = cmd.force && !roomOnlyAction(g, cmd) ? forcedSceneOutcome(g, entry) : '';
+    return `[Action] ${cmd.name} — ${cmd.desc}${detail}${pressure}\n[Result] ${result}${mood}${completion}${mealLine(g, entry)}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
+}
+
+// 식사 장면: 배고픔은 판정 직후 0이 되므로, 상태 칸만 보고 "이미 먹었다"고 쓰지 않게 식사 전 상태와 결과를 따로 알린다
+function mealLine(g, entry) {
+    const m = entry.meal;
+    if (!m) return '';
+    const target = charName(g);
+    const before = `${hungerLevel(m.before, true).toLowerCase()} (hunger ${m.before}/100)`;
+    const food = m.snack ? 'a small bite to eat' : 'the meal';
+    return m.ate
+        ? `\n[Meal] Before this action ${target} was ${before} and had not eaten yet. In this scene ${target} eats ${food} that was just brought; show the eating itself, with eagerness or reluctance that fits their personality and current stats. The Hunger value in the character state is the level after this meal. Do not write that ${target} had already eaten earlier.`
+        : `\n[Meal] ${target} was ${before} and has not eaten. ${target} does not eat ${food} in this scene, as the result states; they stay hungry.`;
+}
+
+function forcedSceneOutcome(g, entry) {
+    const target = charName(g);
+    const failed = ['failed', 'refused'].includes(entry.result);
+    const outcome = failed
+        ? `Complete the exchange by showing how ${target} refuses, evades or resists, as specified by the result. The intended action does not happen.`
+        : `Show how the resolved action plays out and how ${target} reacts as it reaches its immediate outcome.`;
+    return `\n[Resolve this turn on the page] ${outcome} Build toward that outcome naturally and include it before the scene ends. Leave the next decision open.`;
 }
 
 // ───────────────────────── 감금 모드: 탈출 시도 ─────────────────────────
@@ -3665,7 +4592,7 @@ function escapeSuccess(g) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     const c = g.cond || {};
     const tied = c.full ? 0.25 : c.bound ? 0.6 : 1; // 묶여 있으면 나가도 멀리 못 감
-    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1) * (1 - painOf(g) / 200); // 아프면 멀리 못 감
+    return clamp(0.15 + (will - sec) / 150, 0.1, 0.6) * (owns('cctv') ? 0.5 : 1) * tied * (c.gag ? 0.8 : 1) * (c.blind ? 0.7 : 1) * (1 - painOf(g) / 200); // 아프면 멀리 못 감
 }
 
 // 탈출 판정 하루 전: 탈출 의지가 시도할 만큼 높으면 장면에 징후를 보여줌
@@ -3683,17 +4610,16 @@ async function maybeEscape(g, ch, resting = false) {
     const will = g.values[e.stat] ?? 0, sec = g.values[e.guard] ?? 0;
     const success = Math.random() < escapeSuccess(g);
     const cast = sceneCast(g, ch);
-    // 2단계 탈출: 처음 빠져나가면 문밖에서 붙잡힘 (경고). 그 뒤에 또 성공하면 진짜 탈출
+    // 2단계 탈출: 처음 빠져나가면 문밖에서 붙잡히고, 그 뒤에 또 성공하면 탈출한다.
     if (success && !g.escapeNear) {
         g.escapeNear = true;
         const deltas = { [e.guard]: -25 };
         if ('wariness' in g.values) deltas.wariness = 10;
         if ('fear' in g.values) deltas.fear = 5;
         const { changes, events } = applyDeltas(g, deltas);
-        const entry = newEntry(g, { kind: 'act', action: '탈출 경고 — 문밖에서 붙잡음', actionAi: 'Escape (got out, barely caught)', changes: describeChanges(g, changes) + ' · 자물쇠가 망가짐' });
+        const entry = newEntry(g, { kind: 'act', action: '탈출 시도 — 문밖에서 붙잡음', actionAi: 'Escape (got out, barely caught)', changes: describeChanges(g, changes) + ' · 자물쇠가 망가짐' });
         await narrate(g, ch, entry, `[Event] ${cast.target} breaks out of the room — the lock gives way — and actually gets outside, but ${cast.actor} catches them at the last moment and drags them back in. It was very close. Write the breakout and the capture, shaped by ${cast.target}'s personality and current stat levels.\n[Time] ${timeLabel(g, entry.day, entry.slot)}`, eventHint(g, events));
         addEvents(g, entry, events);
-        toastr.warning(`${cast.target}이(가) 한 번 더 탈출하면 배드 엔딩입니다.`, '10일 챌린지');
         persist(g); render();
         return false;
     }
@@ -3701,7 +4627,7 @@ async function maybeEscape(g, ch, resting = false) {
         g.ended = true;
         const entry = newEntry(g, { kind: 'act', action: '탈출 — 게임 오버', actionAi: 'Escape (game over)' });
         entry.ending = 'bad';
-        await narrate(g, ch, entry, `[Event — game over] ${cast.target} attempts to escape and succeeds: they get out of the room and away from ${cast.actor}. Write the escape scene, shaped by ${cast.target}'s personality, the whole story so far and the current stat levels. This is the BAD ending. Use this record of marks if relevant: ${markHistoryText(g, true) || 'none'}. End with the ending's name in 【】.\n[Time] ${timeLabel(g, entry.day, entry.slot)}`);
+        await narrate(g, ch, entry, `[Event — game over] ${cast.target} attempts to escape and succeeds: they get out of the room and away from ${cast.actor}. Write the escape scene, shaped by ${cast.target}'s personality, the whole story so far and the current stat levels. This is the BAD ending. End with the ending's name in 【】.\n[Time] ${timeLabel(g, entry.day, entry.slot)}\n${endingMarkContext(g)}`);
         grantReward(g, entry, 'bad');
         persist(g); render();
         return true;
@@ -3719,48 +4645,62 @@ async function maybeEscape(g, ch, resting = false) {
 async function doCommand(g, ch, i) {
     const cmd = allCmds(g)[i];
     if (!cmd) return;
-    await runCommand(g, ch, cmd);
-}
-
-function consumeCommandTool(cmd) {
-    const tool = shopItem(toolOf(cmd));
-    if (!tool?.singleUse) return;
-    const inv = store().inv;
-    if (inv[tool.id] > 0) { inv[tool.id]--; save(); }
+    await runCommand(g, ch, buttonCommand(g, cmd));
 }
 
 function applyCommandResult(g, cmd, outcome, entry) {
+    if (!newRules(g)) return applyCommandResultV1(g, cmd, outcome, entry);
     const { refused, deltas } = outcome;
-    const forced = cmd.force && !roomOnlyAction(g, cmd) && !TOOL_UNDO.includes(cmd.name);
+    const forced = hasForceEffects(g, cmd);
     if (isViolent(cmd) && g.board.mode === 'confine') temperShift(g, deltas);
     if (entry.reaction === 'disobeyed') {
         if (deltas.resignation > 0) delete deltas.resignation;
         if (deltas.escape < 0) delete deltas.escape;
     }
-    const responseStat = entry.reaction === 'cooperates' && !['Give an instruction', 'Free instruction'].includes(cmd.name)
+    const responseStat = entry.reaction === 'cooperates' && !cmd.forceFromToggle && !['Give an instruction', 'Free instruction'].includes(cmd.name)
         ? null : CONTROL_RESPONSES[entry.reaction]?.effect;
     const rebuff = ['resistant', 'disobeyed'].includes(entry.reaction);
     if (responseStat) addD(deltas, responseStat, rebuff ? 3 : entry.reaction === 'cooperates' ? 2 : 1);
     if (rebuff) addD(deltas, 'wariness', 2);
     const kindNotes = kindShift(g, cmd, deltas, refused && !cmd.force);
-    if (forced) {
-        for (const [id, amount] of Object.entries(forcedEffects(g, refused || entry.reaction === 'disobeyed'))) {
-            deltas[id] = amount < 0 ? Math.min(amount, deltas[id] ?? 0) : Math.max(amount, deltas[id] ?? 0);
-        }
+    const failed = refused || entry.reaction === 'disobeyed';
+    // 공포 원천이 있는 버튼은 강제 보정의 공포 하한을 겹쳐 넣지 않는다 (원천에서 한 번만)
+    if (forced) applyForceEffects(g, deltas, failed, !failed && outcome.sourceFear > 0 ? ['fear'] : []);
+    let submitted = 0;
+    if (forced && !failed && !rebuff && g.board.mode === 'confine' && !isViolent(cmd)) { // 굴종 원천: 시킨 대로 했다 (같은 날 반복은 덜함)
+        const used = Math.max(0, (g.used?.[cmd.name] ?? 1) - 1), lv = obedienceLevel(g);
+        submitted = SUBMIT_BASE * SUBMIT_TO_RESIGNATION[lv] * [1, 0.6, 0.3][Math.min(used, 2)];
+        addD(deltas, 'resignation', Math.round(submitted) || 1);
+        const sulk = SUBMIT_BASE * [0.12, 0.1, 0.05, 0.02, 0, 0][lv]; // 굴종 → 억울(작음)
+        if (sulk >= 0.5) addD(deltas, 'resentment', Math.round(sulk));
     }
+    const confine = g.board.mode === 'confine';
+    if (confine) convertActionSources(g, deltas, forced, refused || rebuff);
+    if (confine && !refused && !rebuff) applySourceFear(g, cmd, outcome, deltas, kindNotes);
+    const baseObedience = confine ? deltas.obedience ?? 0 : 0;
+    if (confine) delete deltas.obedience;
+    const resignRise = confine && newRules(g) && deltas.resignation > 0 ? deltas.resignation : 0;
+    if (resignRise) deltas.resignation *= RESIGN_STAT_K;
     const r1 = applyDeltas(g, deltas);
     const drift = actionDrift(g, cmd, refused && !cmd.force);
+    const careRepeats = confine && careLevelOf(cmd) === 'light' ? (g.used[cmd.name] ?? 1) - 1 : 0;
+    const cooperationScale = Math.max(0, 1 - careRepeats * 0.5);
+    const earnedObedience = confine ? Math.max(0, baseObedience + (drift.deltas.obedience ?? 0)) * cooperationScale : 0;
+    if (confine) delete drift.deltas.obedience;
     const r2 = applyDeltas(g, drift.deltas);
     const changes = mergeChanges(r1.changes, r2.changes);
+    const events = [...r1.events, ...r2.events];
+    const touched = confine && catOf(cmd) === 'touch' && !refused && !rebuff ? cmd.cost || 0 : 0;
+    if (!roomOnlyAction(g, cmd)) recordJewelChanges(g, changes, !refused && !rebuff ? earnedObedience : 0, touched, { resignation: Math.max(submitted, RESIGN_JEWEL_FULL ? resignRise : 0) });
     if (forced) recordForceBacklash(g, changes);
     if (!refused && cmd.keepsake) entry.keepsake = true;
-    const ate = applyCond(g, cmd.cond, refused || entry.reaction === 'disobeyed');
+    const ate = applyCond(g, cmd.cond, refused || entry.reaction === 'disobeyed', kindNotes);
     if (ate > 0) kindNotes.push(`먹고 기운 차림 (체력 +${ate})`);
     entry.changes = [describeChanges(g, changes), ...kindNotes, ...drift.notes].filter(Boolean).join(' · ');
-    return [...r1.events, ...r2.events];
+    return events;
 }
 
-async function runCommand(g, ch, cmd, writtenAction = '', fallback = false) {
+async function runCommand(g, ch, cmd, writtenAction = '', fallback = false, giftId = '') {
     cmd = resolveForce(g, cmd, writtenAction);
     const cost = costOf(g, cmd);
     if (busy || g.ended || !cmdShown(g, cmd)) return;
@@ -3768,35 +4708,62 @@ async function runCommand(g, ch, cmd, writtenAction = '', fallback = false) {
         if (writtenAction) return narrateUnavailableInput(g, ch, 'stamina', cmd.force);
         return;
     }
+    if (cmd.forceFromToggle) drafts.forceNext = false;
     busy = true;
     try { await ensureTraits(g, ch); } finally { busy = false; }
     const outcome = rollCommand(g, cmd);
     const { refused, crit, score } = outcome;
     const reaction = !refused && unilateralControl(g, cmd) ? controlResponse(g, score, cmd) : undefined;
     const resisted = reaction === 'disobeyed';
+    const tool = !refused && !resisted ? shopItem(toolOf(cmd)) : null;
+    const consumedId = giftId || (tool?.singleUse ? tool.id : '');
+    const original = g;
+    if (consumedId) g = structuredClone(g);
+    if (resisted && cmd.forceFromToggle) outcome.deltas = {};
     const entry = newEntry(g, {
-        kind: 'act', action: writtenAction ? `직접: ${writtenAction.slice(0, 60)}${fallback ? '' : ` (≈${ko(cmd, 'name')})`}` : ko(cmd, 'name'),
-        actionAi: writtenAction ? writtenAction.slice(0, 200) : cmd.name,
+        kind: 'act', action: writtenAction ? `직접: ${writtenAction.slice(0, 60)}${fallback ? '' : ` (≈${ko(cmd, 'name')})`}` : `${cmd.forceFromToggle ? '강제 · ' : ''}${ko(cmd, 'name')}`,
+        actionAi: writtenAction ? writtenAction.slice(0, 200) : `${cmd.forceFromToggle ? 'Pressed for: ' : ''}${cmd.name}`,
         ...(writtenAction ? { free: true } : {}),
         commandKey: cmd.name,
         result: resisted ? 'failed' : refused ? 'refused' : crit ? 'crit' : 'ok', reaction,
     });
     if (writtenAction) drafts.free = '';
-    if (!refused && !resisted) consumeCommandTool(cmd);
-    const moving = Object.hasOwn(ROOM_MOVES, cmd.name);
-    if (moving && !refused) g.roomSpot = ROOM_MOVES[cmd.name];
-    const events = moving || (fallback && !cmd.force) ? [] : applyCommandResult(g, cmd, outcome, entry);
+    if (g.board.mode === 'confine' && (cmd.cond?.feed || cmd.cond?.snack) && !owns('meals')) {
+        entry.meal = { before: condOf(g).hunger, ate: !refused && !resisted, snack: !cmd.cond.feed };
+    }
+    const events = fallback && !cmd.force ? [] : applyCommandResult(g, cmd, outcome, entry);
     if (fallback && !cmd.force && refused) applyAttemptFailure(g, entry);
     const newDay = advanceTime(g, refused || resisted ? Math.ceil(cost * REFUSED_COST) : cost, roomOnlyAction(g, cmd));
-    await narrate(g, ch, entry, actionHeader(g, entry, cmd, score, writtenAction), eventHint(g, events));
-    addEvents(g, entry, events);
-    persist(g); render();
-    if (!Object.hasOwn(ROOM_MOVES, cmd.name) && await maybeEscape(g, ch)) return;
+    if (consumedId) {
+        busy = true;
+        try {
+            await narrate(g, ch, entry, actionHeader(g, entry, cmd, score, writtenAction), eventHint(g, events), true);
+            addEvents(g, entry, events);
+            g.memory = original.memory;
+            const commit = persist(g).then(saved => {
+                if (saved) {
+                    Object.assign(original, g);
+                    store().inv[consumedId]--;
+                    save();
+                }
+                return saved;
+            });
+            progressCommits.set(original, commit);
+            if (!await commit) return;
+            g = original;
+        } finally { progressCommits.delete(original); busy = false; render(); }
+    } else {
+        await narrate(g, ch, entry, actionHeader(g, entry, cmd, score, writtenAction), eventHint(g, events));
+        addEvents(g, entry, events);
+        persist(g); render();
+    }
+    if (await maybeEscape(g, ch)) return;
     await afterAction(g, ch, newDay);
 }
 
 async function doRest(g, ch) {
     if (busy || g.ended) return;
+    drafts.forceNext = false;
     newEntry(g, { kind: 'rest', action: '하루 마치기', actionAi: 'The player ends the day and goes to sleep' });
     persist(g); render();
     if (await maybeEscape(g, ch, true)) return; // 밤에 틈을 노림
@@ -3807,6 +4774,62 @@ async function doRest(g, ch) {
     g.lastRecoveryPct = rec.pct;
     g.day++; g.slot = 0;
     await afterAction(g, ch, true);
+    if (!g.ended && store().options.morningScene) await doMorning(g, ch);
+}
+
+// 하루를 마친 뒤: 밤사이와 다음 날 아침을 짧은 장면으로 보여 줘서 전날과 다음 날이 끊기지 않게
+// 밤 정산을 장면의 배경으로: 수치·이름을 나열하지 않고, 달라진 마음가짐만 짧은 힌트로 넘긴다
+const NIGHT_MOOD = {
+    fear: ['more frightened', 'less frightened'],
+    wariness: ['more guarded', 'a little less guarded'],
+    escape: ['more set on getting out', 'less set on escaping'],
+    resignation: ['more worn down and yielding', 'less resigned'],
+    affection: ['warmer toward ACTOR', 'colder toward ACTOR'],
+    resentment: ['more resentful', 'less resentful'],
+    obedience: ['more willing to go along', 'less willing to go along'],
+    trust: ['more trusting', 'less trusting'],
+    comfort: ['more at ease', 'less at ease'],
+    stress: ['more on edge', 'calmer'],
+    attraction: ['more drawn to ACTOR', 'less drawn to ACTOR'],
+    desire: ['more restless', 'less restless'],
+};
+const NIGHT_MARK = {
+    pain: ['the pain has stayed with their body; they flinch more easily now', 'the ache of earlier hurts has faded a little'],
+    submit: ['something in them has quietly given way', 'they have steadied a little'],
+    hate: ['a grudge has set in and stays with them', 'their grudge has loosened a little'],
+};
+function nightMood(g, cast) {
+    const n = g.lastNight;
+    if (!n || Array.isArray(n)) return [];
+    const hints = [];
+    for (const { id, before, after } of n.changes || []) {
+        if (id === g.board.escape?.guard || id === 'obedience' || !NIGHT_MOOD[id]) continue;
+        const d = after - before;
+        if (Math.abs(d) < 2) continue;
+        hints.push(`${Math.abs(d) >= 5 ? '' : 'slightly '}${NIGHT_MOOD[id][d > 0 ? 0 : 1].replace('ACTOR', cast.actor)}`);
+    }
+    if (n.obedienceUp) hints.push(`noticeably more willing to go along with ${cast.actor}`);
+    for (const m of n.marks || []) if (NIGHT_MARK[m.id]) hints.push(NIGHT_MARK[m.id][m.after > m.before ? 0 : 1]);
+    const t = n.trait || {};
+    if (t.after?.romance && !t.before?.romance) hints.push(`has begun to feel something like longing for ${cast.actor}, which they would not admit`);
+    if (t.after?.trust && !t.before?.trust) hints.push(`has started to rely on ${cast.actor}`);
+    if (t.after?.trait === 'submission' && t.before?.trait !== 'submission') hints.push('has largely stopped resisting');
+    return hints;
+}
+
+// 하루를 마친 뒤: 밤 정산이 반영된 다음 날 아침을 짧은 장면으로 보여 줘서 전날과 다음 날이 끊기지 않게
+async function doMorning(g, ch) {
+    const cast = sceneCast(g, ch);
+    const confine = g.board.mode === 'confine';
+    const mood = nightMood(g, cast);
+    const entry = newEntry(g, { kind: 'act', morning: true, action: `${g.day}일째 아침`, actionAi: `Morning of day ${g.day}` });
+    const header = `[Night passes → Day ${g.day} begins] The player ended the previous day. Write a short scene: how ${cast.target} spent the night${confine ? ' alone in the room' : ''}, then the start of day ${g.day} when ${cast.actor} ${confine ? 'comes into the room' : 'sees them again'}.
+[Background — how the night changed ${cast.target}; for you only] ${mood.length ? mood.join('; ') : 'no notable change from yesterday'}.
+- Let this background and their current condition (hunger, cleanliness, pain, composure) show only through behavior, body language, small choices and tone. Do not list or explain the changes, name stats or levels, or quote numbers. Show at most one or two of them, the ones that fit the moment.
+- Carry over what happened yesterday. ${cast.actor} only arrives or looks in; do not add any other action by ${cast.actor}. End on ${cast.target}'s first reaction and leave the next move to the player.
+- One or two paragraphs.
+[Time] ${timeLabel(g, g.day, 0)}`;
+    await narrate(g, ch, entry, header);
 }
 
 // 직접 입력 분류: 어떤 버튼과 비슷한지 + 관계에서 얼마나 큰 걸음인지 (아주 짧은 AI 호출)
@@ -3902,7 +4925,13 @@ async function doReroll(g, ch) {
     const after = g.log.splice(idx + 1); // 이 장면 뒤 기록은 잠시 빼 둠
     const old = { text: entry.text, ko: entry.ko, koError: entry.koError };
     entry.text = '';
-    const header = entry.header || `[Action] ${entry.actionAi || entry.action}\n[Result] ${RESULT_EN[entry.result] ?? ''}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
+    let header = entry.header || `[Action] ${entry.actionAi || entry.action}\n[Result] ${RESULT_EN[entry.result] ?? ''}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
+    const cmd = allCmds(g).find(c => c.name === entry.commandKey);
+    const forced = cmd && (entry.action.startsWith('강제 · ') || resolveForce(g, cmd).force) && !roomOnlyAction(g, cmd);
+    if (forced) {
+        // 기존 헤더의 강제 장면 형식 지시는 최신 규칙으로 교체한다.
+        header = header.replace(/\n\[Resolve this turn on the page\][^\n]*/, '') + forcedSceneOutcome(g, entry);
+    }
     const extra = entry.extra || '';
     const again = '(Rewrite the same scene differently from before.)';
     await narrate(g, ch, entry, header, `${extra}\n${again}`.trim());
@@ -3942,49 +4971,68 @@ const RELATION_TRAITS = {
         ending: 'Recall specific moments when the character’s choices were respected. Give them an independent, hopeful future after release.' },
     attachment: { ko: '연모', en: 'Romantic affection',
         ending: 'Show genuine affection alongside the complicated history. Once free, the character makes their own decision about any future contact.' },
+    engagement: { ko: '약혼', en: 'Engagement', special: true,
+        ending: 'The ending is a proposal. Show the history between them honestly, including how it began, and let the ring mean something specific to the two of them. The character is already free when it is offered, and the choice to accept is entirely their own.' },
     submission: { ko: '예속', en: 'Resignation under pressure',
         ending: 'Show resignation and its emotional cost. Compliance during confinement conveys neither affection nor consent. Give the character agency once they are free.' },
 };
 
+// 약혼반지를 건넬 수 있는지: 못 건네면 이유를 돌려줌
+function ringBlocked(g) {
+    if (!g || g.ended) return '게임이 끝났습니다.';
+    if (g.board.mode !== 'confine' || !newRules(g)) return '새 판정으로 진행 중인 10일 모드에서만 건넬 수 있습니다.';
+    const miss = [];
+    if (!g.romanticAffection) miss.push('연모');
+    if (markOf(g, 'hate')) miss.push('반발 각인 없음');
+    if (val(g, 'affection') < RING_REQ.affection) miss.push(`호감 ${RING_REQ.affection} 이상`);
+    if (obedienceLevel(g) < RING_REQ.obedienceLevel) miss.push(`순종 Lv${RING_REQ.obedienceLevel} 이상`);
+    return miss.length ? `아직 건넬 때가 아닙니다 (필요: ${miss.join(' · ')})` : '';
+}
+
 function relationshipTrait(g) {
+    if (!newRules(g)) return relationshipTraitV1(g);
     if (g.board.mode !== 'confine') return '';
-    const trusted = g.relationshipTrait === 'trust';
-    const attached = g.relationshipTrait === 'attachment';
+    if (g.deepTrust) return 'trust';
+    if (g.romanticAffection) return 'attachment';
     const submissive = g.relationshipTrait === 'submission';
-    const trust = (g.reassuringDays ?? 0) >= 4 && val(g, 'affection') >= (trusted ? 70 : 80) &&
-        val(g, 'wariness') <= (trusted ? 32 : 25) &&
-        val(g, 'resentment') < 25 && !markOf(g, 'hate');
-    if (trust && val(g, 'affection') >= GOOD_AFF && val(g, 'wariness') <= 20) return 'trust';
-    if (val(g, 'affection') >= (attached ? 75 : 85) &&
-        val(g, 'fear') <= (attached ? 35 : 25) &&
-        val(g, 'wariness') <= (attached ? 40 : 30) &&
-        val(g, 'resentment') < 30 && !markOf(g, 'hate')) return 'attachment';
-    if (trust) return 'trust';
     if (val(g, 'resignation') >= (submissive ? 60 : 70) &&
         markOf(g, 'submit') >= 2) return 'submission';
     return '';
 }
 
 function settleRelationshipDay(g, day, considerate) {
+    if (!newRules(g)) return settleRelationshipDayV1(g, day, considerate);
     if (g.board.mode !== 'confine' || (g.relationshipDay ?? 0) >= day) return;
     g.relationshipDay = day;
     if (considerate && val(g, 'wariness') <= 35) g.reassuringDays = (g.reassuringDays ?? 0) + 1;
+    const earnedRomance = !g.romanticAffection && val(g, 'affection') >= ROMANCE_AFF && obedienceLevel(g) >= RELATION_OBEDIENCE_LEVEL;
+    if (earnedRomance) {
+        g.romanticAffection = true;
+        newEntry(g, { kind: 'event', day, action: '관계 소질 획득 · 연모', actionAi: 'Relationship trait gained: Romantic affection' });
+    }
+    if (obedienceLevel(g) >= RELATION_OBEDIENCE_LEVEL) {
+        if (g.reassuringDays >= 4 && val(g, 'affection') >= 80 && val(g, 'wariness') <= 25 &&
+            val(g, 'resentment') < 25 && !markOf(g, 'hate')) g.deepTrust = true;
+    }
 
     const before = RELATION_TRAITS[g.relationshipTrait];
     const id = relationshipTrait(g);
     const after = RELATION_TRAITS[id];
     if (before === after) return;
     g.relationshipTrait = id;
-    if (before) newEntry(g, { kind: 'event', day, action: `관계 소질 해제 · ${before.ko}`, actionAi: `Relationship trait faded: ${before.en}` });
-    if (after) newEntry(g, { kind: 'event', day, action: `관계 소질 획득 · ${after.ko}`, actionAi: `Relationship trait gained: ${after.en}` });
+    if (before && !(before === RELATION_TRAITS.attachment && g.romanticAffection)) {
+        newEntry(g, { kind: 'event', day, action: `관계 소질 해제 · ${before.ko}`, actionAi: `Relationship trait faded: ${before.en}` });
+    }
+    if (after && !(earnedRomance && id === 'attachment')) newEntry(g, { kind: 'event', day, action: `관계 소질 획득 · ${after.ko}`, actionAi: `Relationship trait gained: ${after.en}` });
 }
 
 // Confine-mode routes are checked in priority order. Shop items only affect the simulation.
 function goodEndingRoute(g) {
+    if (!newRules(g)) return goodEndingRouteV1(g);
     if (g.board.mode !== 'confine' || val(g, 'escape') > 30 || markOf(g, 'hate')) return '';
-    if (g.reassuringDays >= 4 && val(g, 'affection') >= GOOD_AFF && val(g, 'wariness') <= 20 &&
+    if (g.deepTrust && val(g, 'affection') >= GOOD_AFF && val(g, 'wariness') <= 20 &&
         val(g, 'resentment') < 25) return 'trust';
-    if (val(g, 'affection') >= 85 && val(g, 'fear') <= 25 && val(g, 'wariness') <= 30 &&
+    if (g.romanticAffection && val(g, 'affection') >= 85 && val(g, 'fear') <= 25 && val(g, 'wariness') <= 30 &&
         val(g, 'resentment') < 30) return 'attachment';
     return '';
 }
@@ -4013,17 +5061,21 @@ function storyDigest(g) {
 }
 
 // 엔딩: 확장이 등급과 분기를 정하고 AI가 장면을 씀
-async function doEnding(g, ch, early = false) {
+async function doEnding(g, ch, early = false, special = '') {
     g.ended = true;
     const entry = newEntry(g, { kind: 'act', action: '엔딩', actionAi: 'Ending', ending: 'pending', early });
     if (!early) { entry.day = g.day - 1; entry.slot = 3; }
     const cast = sceneCast(g, ch);
-    const grade = endingGrade(g);
+    const engaged = special === 'engagement';
+    const grade = engaged ? 'good' : endingGrade(g);
     const trait = relationshipTrait(g);
-    if (grade === 'good') entry.route = goodEndingRoute(g);
-    if (grade === 'normal' && trait === 'submission') entry.route = trait;
+    if (engaged) entry.route = 'engagement';
+    else if (grade === 'good') entry.route = goodEndingRoute(g);
+    if (!engaged && grade === 'normal' && trait === 'submission') entry.route = trait;
     const route = RELATION_TRAITS[entry.route];
-    const situation = g.board.mode === 'confine'
+    const situation = engaged
+        ? `On day ${g.day}, before the ${g.board.dayLimit} days are over, ${cast.actor} unlocks the door and tells ${cast.target} they are free to leave. Then ${cast.actor} takes out an engagement ring and asks ${cast.target} to stay — not as a captive, but by their own choice.`
+        : g.board.mode === 'confine'
         ? `${g.board.dayLimit} days have passed. On the morning of day ${g.board.dayLimit + 1}, ${cast.actor} unlocks the door and lets ${cast.target} go — the ${g.board.dayLimit} days are over and ${cast.target} is free to leave.`
         : early ? `The player has chosen to end the story here, on day ${g.day}.` : `The ${g.board.dayLimit} days are over.`;
     const header = `[Ending] ${situation}
@@ -4032,11 +5084,11 @@ Write the ending scene based on EVERYTHING that happened between ${ch.name} and 
 [Established actions and events, in order]
 ${storyDigest(g)}
 
-${markHistoryText(g, true) ? `[Mark history]\n${markHistoryText(g, true)}\nUse any acquisition, recovery or recurrence to inform the character's ending.` : ''}
+${endingMarkContext(g)}
 
 [Ending grade — already decided by the game from the final stats, you must follow it] ${GRADE_EN[grade]}
 ${route ? `[Relationship route] ${route.en}. ${route.ending}` : ''}
-${g.board.mode === 'confine' ? `What ${cast.target} does with their freedom is YOUR choice as the writer, decided from who they are, the final stat levels, the marks and the whole story. There is no list of allowed outcomes: imagine what ${cast.target} would plausibly do next, however ordinary, strange or unexpected, and write that. Do not default to the happiest or the darkest option, and do not pick something just because it is a typical way such stories end. The grade is FIXED and decides the kind of ending: ${grade === 'good' ? 'GOOD = a HAPPY ending. Whatever they choose, it must end warmly and hopefully between them — the reader should finish it feeling glad.' : grade === 'bad' ? 'BAD = a BAD ending. Whatever they choose, it must end badly for the two of them — bitter, broken, frightening or lost; no reconciliation or happy turn.' : 'NORMAL = neither happy nor bad: a mixed, open or bittersweet ending, without a clear happy resolution or a clear disaster.'} Choose what they do within that.` : 'Write an ending that fits this grade and the final stat levels.'}
+${engaged ? `${cast.target} accepts the ring of their own free will. Write the proposal and the answer, and how the two of them begin again on different terms. GOOD = a HAPPY ending: it must end warmly and hopefully.` : g.board.mode === 'confine' ? `What ${cast.target} does with their freedom is YOUR choice as the writer, decided from who they are, the final stat levels, the marks and the whole story. There is no list of allowed outcomes: imagine what ${cast.target} would plausibly do next, however ordinary, strange or unexpected, and write that. Do not default to the happiest or the darkest option, and do not pick something just because it is a typical way such stories end. The grade is FIXED and decides the kind of ending: ${grade === 'good' ? 'GOOD = a HAPPY ending. Whatever they choose, it must end warmly and hopefully between them — the reader should finish it feeling glad.' : grade === 'bad' ? 'BAD = a BAD ending. Whatever they choose, it must end badly for the two of them — bitter, broken, frightening or lost; no reconciliation or happy turn.' : 'NORMAL = neither happy nor bad: a mixed, open or bittersweet ending, without a clear happy resolution or a clear disaster.'} Choose what they do within that.` : 'Write an ending that fits this grade and the final stat levels.'}
 End the scene with a short, evocative title for this ending in 【】 (a real name for the ending, not just the grade). Then, on the very last line, write exactly this tag and nothing after it:
 <<ENDING ${grade.toUpperCase()}>>`;
     await narrate(g, ch, entry, header);
@@ -4078,7 +5130,7 @@ async function resetAll() {
         extensionSettings[MODULE] = { saveEpoch: uid() };
         games.clear(); showOrig.clear();
         Object.assign(drafts, emptyDrafts());
-        picking = true; menuOpen = false; shopOpen = false; editOpen = false; translatingId = null;
+        picking = true; menuOpen = false; shopOpen = false; editOpen = false; endingsOpen = false; translatingId = null;
         save();
         toastr.success('확장 전체를 초기화했습니다.', '10일 챌린지');
     } catch (err) {
@@ -4114,6 +5166,14 @@ async function useItem(g, ch, id) {
     const m = store();
     const cast = sceneCast(g, ch);
     if (!it || busy || g.ended || !owns(id) || it.kind === 'perk' || it.kind === 'tool') return;
+    if (it.ring) {
+        const why = ringBlocked(g);
+        if (why) { toastr.info(why, '10일 챌린지'); return; }
+        if (!confirm(`${it.name_ko}를 건네면 이 판이 바로 전용 엔딩으로 끝납니다. 건네시겠습니까?`)) return;
+        m.inv[id]--; save();
+        await doEnding(g, ch, true, 'engagement');
+        return;
+    }
     if (it.kind === 'potion') {
         const stamina = clamp(g.stamina + (it.amount ?? 50), 0, g.maxStamina);
         const staged = { ...g, stamina, log: [...g.log] };
@@ -4125,10 +5185,10 @@ async function useItem(g, ch, id) {
                 Object.assign(g, { stamina, log: staged.log, archive: staged.archive, updated: staged.updated });
                 m.inv[id]--; save();
             });
-            potionWrites.set(g, commit);
+            progressCommits.set(g, commit);
             await commit;
         } finally {
-            potionWrites.delete(g);
+            progressCommits.delete(g);
             busy = false; render();
         }
         return;
@@ -4143,10 +5203,9 @@ async function useItem(g, ch, id) {
     const react = {};
     if ('affection' in g.values) react.affection = 1;
     if ('wariness' in g.values) react.wariness = -1;
-    const cmd = { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: it.desc || `${cast.actor} gives ${cast.target} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false, item: true, ...(it.keepsake ? { keepsake: true } : {}), ...(it.cond ? { cond: it.cond } : {}) };
+    const cmd = buttonCommand(g, { name: `Give a gift: ${it.name}`, name_ko: `선물: ${it.name_ko}`, desc: it.desc || `${cast.actor} gives ${cast.target} a gift: ${it.name.toLowerCase()}`, cost: GIFT_COST, require: {}, effects, react, force: false, item: true, ...(it.keepsake ? { keepsake: true } : {}), ...(it.cond ? { cond: it.cond } : {}) });
     if (g.stamina < costOf(g, cmd)) { toastr.info(`${charName(g)}의 체력이 부족합니다. 하루를 마쳐 주십시오.`, '10일 챌린지'); return; }
-    m.inv[id]--; save();
-    await runCommand(g, ch, cmd);
+    await runCommand(g, ch, cmd, '', false, id);
 }
 
 function renderShop() {
@@ -4171,7 +5230,7 @@ function renderShop() {
 </div>`;
 }
 
-const SHOP_FIELDS_HELP = 'id는 고유 ID, kind는 gift·potion·tool·perk, price는 가격입니다. name·desc는 영어, name_ko·desc_ko는 한글로 입력합니다. effects는 변화량, cond는 상태 변화, amount는 물약 회복량입니다. 도구는 commands에 전용 버튼을 지정하고, singleUse가 true이면 성공 시 소모합니다.';
+const SHOP_FIELDS_HELP = 'id는 고유 ID, kind는 gift·potion·tool·perk, price는 가격입니다. name·desc는 영어, name_ko·desc_ko는 한글로 입력합니다. effects는 기본 변화량, cond는 상태 변화, amount는 물약 회복량입니다. 도구의 commands는 일반 버튼과 같은 판정 규칙을 사용하며, 각 명령에 pain(고통, 0~100)을 지정할 수 있습니다. singleUse가 true이면 성공 시 소모합니다. ring이 true인 선물은 조건(연모, 호감 90, 순종 Lv.4, 반발 각인 없음)을 채웠을 때 약혼 전용 엔딩으로 이어집니다.';
 
 const ITEM_KINDS = { gift: '선물', potion: '체력 물약', tool: '도구', perk: '영구 효과' };
 
@@ -4317,7 +5376,7 @@ function shopEditor() {
     const added = custom ? missingNewShopItems(store().shopCustom).length : 0;
     const text = drafts.shopJson ?? `[\n${list.map((x) => '  ' + JSON.stringify(x)).join(',\n')}\n]`;
     return `<details class="tdc-group tdc-cmdedit" ${drafts.shopJson !== null ? 'open' : ''}><summary>상점 물품 고치기 (JSON)${custom ? ' · 직접 고친 목록 사용 중' : ''}</summary>
-  <p class="tdc-dim">목록에서 삭제한 물품은 구매하거나 사용할 수 없습니다.<br>${esc(SHOP_FIELDS_HELP)}<br>수치 예: 감금 affection, wariness, fear, escape, resignation / 자유 affection, trust, comfort, stress</p>
+  <p class="tdc-dim">목록에서 삭제한 물품은 구매하거나 사용할 수 없습니다.<br>${esc(SHOP_FIELDS_HELP)}<br>${esc(COMMAND_CARE_HELP)}<br>${esc(FOLLOW_FIELDS_HELP)}<br>수치 예: 감금 affection, wariness, fear, escape, resignation / 자유 affection, trust, comfort, stress</p>
   <textarea id="tdc-shopjson" rows="10" spellcheck="false">${esc(text)}</textarea>
   ${added ? `<button class="tdc-btn" data-a="shopjson-import" ${busy ? 'disabled' : ''}>새 기본 물품 가져오기 (${added})</button>` : ''}
   <div class="tdc-row"><button class="tdc-btn" data-a="shopjson-save">저장</button><button class="tdc-btn" data-a="shopjson-reset">기본값으로</button></div>
