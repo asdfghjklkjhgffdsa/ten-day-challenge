@@ -46,7 +46,7 @@ const CMD_CAT = {
     'Brush their hair': 'care', 'Bring a blanket': 'care', 'Bring a snack': 'care', 'Tidy up the room': 'care', 'Rub their sore wrists': 'care', 'Ask if they need anything': 'care',
     'Slam the wall': 'control', 'Grab by the collar': 'control', 'Slap them': 'control', 'Hit them': 'control',
     'Wash them': 'care', 'Tell them to wash up': 'care', 'Give them a change of clothes': 'care', 'Simple meal': 'care', 'Bring a meal': 'care', 'Tend to their wounds': 'care',
-    'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Physical touch': 'touch',
+    'Pat their head': 'touch', 'Hold hands': 'touch', 'Hug': 'touch', 'Kiss': 'touch', 'Kiss them': 'touch', 'Physical touch': 'touch',
 };
 function catOf(c) {
     if (['Slap them', 'Hit them'].includes(c.name)) return 'violence';
@@ -184,6 +184,7 @@ function moodCost(cmd) { return !cmd.force && !cmd.item && ['talk', 'together', 
 const KIND_COST = 0.8, FORCE_COST = 1.3, REFUSED_COST = 1.2;
 const KIND_CALM = 2; // 신판: 다정한 행동 하나가 되돌려 주는 평정심 (× STEP)
 const SECURITY_COST = 10; // 신판: 문단속 점검·문 앞 지키기 체력
+const TIDY_COST = 10; // 신판: 방 치워주기 체력 (예전 판은 0)
 const SECURITY_ACTIONS = new Set(['Check the locks', 'Stand guard at the door', 'Keep watch all night']);
 const LEGACY_LIGHT_CARE = new Set(['Tend to their wounds', 'Bring a blanket', 'Give them a change of clothes', 'Wash them']);
 function careLevelOf(cmd) {
@@ -201,7 +202,7 @@ function roomOnlyAction(g, cmd) {
 function costOf(g, cmd) {
     if (!newRules(g)) return costOfV1(g, cmd);
     cmd = resolveForce(g, cmd);
-    if (roomOnlyAction(g, cmd)) return SECURITY_ACTIONS.has(cmd.name) ? SECURITY_COST : 0;
+    if (roomOnlyAction(g, cmd)) return SECURITY_ACTIONS.has(cmd.name) ? SECURITY_COST : TIDY_COST;
     if (g.board.mode === 'confine' && careLevelOf(cmd) === 'light') {
         const uses = Math.min(g.used?.[cmd.name] ?? 0, 2);
         return Math.max(1, Math.round(cmd.cost * [0.6, 0.9, 1.2][uses]));
@@ -1200,6 +1201,11 @@ function normalizeFollowUp(command) {
     return { ...(followAfter.length ? { followAfter } : {}), ...(followAfter.length && followGroup ? { followGroup } : {}) };
 }
 
+// 새 판: 손잡기·가까이 앉기는 앞 행동 없이도 바로 (호감 조건은 그대로). 다시 가까워지기는 키스 제안 뒤에만
+const STANDALONE_STEPS = new Set(['Hold hands', 'Sit a little closer']);
+function followUpParentsIn(g, command) {
+    return newRules(g) && STANDALONE_STEPS.has(command.name) && !command.followAfter?.length ? [] : followUpParents(command);
+}
 function followUpParents(command) {
     if (command.followAfter?.length) return command.followAfter;
     return Object.hasOwn(FOLLOW_UPS, command.name) ? [FOLLOW_UPS[command.name]] : [];
@@ -1219,8 +1225,8 @@ const ADDED_COMMANDS = [
     { name: 'Change the subject', name_ko: '화제 바꾸기', desc: 'Notice their last reaction and switch to a distinctly different subject.', desc_ko: '상대 반응을 보고 다른 화제로 넘어간다', cat: 'talk', cost: 4, effects: { wariness: -1, comfort: 2, stress: -1 }, react: { wariness: -1, stress: -1 } },
     { name: 'Ask for a gift', name_ko: '선물 부탁하기', desc: 'Ask whether they would like to make or choose a small gift. Respect their answer.', desc_ko: '작은 선물을 부탁한다', cat: 'talk', cost: 5, require: { affection: 25 }, effects: { affection: 2, trust: 1 }, react: { affection: 1 } },
     { name: 'Offer a hand', name_ko: '손 내밀기', desc: 'Offer an open hand. Show their answer only, without holding hands yet.', desc_ko: '손을 내밀고 상대 반응을 기다린다', cat: 'touch', cost: 4, effects: { affection: 1 }, react: { affection: 1, wariness: -1 } },
-    { name: 'Sit a little closer', name_ko: '가까이 앉기', desc: 'Ask whether you can move a little closer after they accepted your company. Preserve their space if they decline.', desc_ko: '곁에 있어도 좋다는 반응을 본 뒤 자리를 조금 좁힌다', cat: 'together', cost: 5, effects: { affection: 2, wariness: -2, comfort: 2 }, react: { affection: 1, wariness: -1 } },
-    { name: 'Draw close again', name_ko: '다시 가까워지기', desc: 'After the previous invitation was accepted, ask whether they still want to draw close. Keep the beat non-graphic.', desc_ko: '직전 제안을 받아들인 상대에게 다시 가까워져도 좋은지 묻는다', cat: 'touch', cost: 9, require: { affection: 60, trust: 40 }, effects: { affection: 4, wariness: -3, comfort: 3 }, react: { affection: 1, wariness: -1 } },
+    { name: 'Sit a little closer', name_ko: '가까이 앉기', desc: 'Ask whether you can sit a little closer to them, and sit beside them if they agree. Preserve their space if they decline.', desc_ko: '곁에 좀 더 가까이 앉아도 되는지 묻고 자리를 좁힌다', cat: 'together', cost: 5, effects: { affection: 2, wariness: -2, comfort: 2 }, react: { affection: 1, wariness: -1 } },
+    { name: 'Draw close again', name_ko: '다시 가까워지기', desc: 'After the previous invitation was accepted, ask whether they still want to draw close. Keep the beat non-graphic.', desc_ko: '직전 제안을 받아들인 상대에게 다시 가까워져도 좋은지 묻는다', cat: 'touch', cost: 5, require: { affection: 60, trust: 40 }, effects: { affection: 4, wariness: -3, comfort: 3 }, react: { affection: 1, wariness: -1 } },
 ];
 function extraCommands(mode) {
     const confined = ['Give an instruction', 'Withdraw the instruction'];
@@ -1341,7 +1347,8 @@ function confineTemplate(ch) {
         ['Pat their head', '머리 쓰다듬기', 'Gently pat their head', '머리를 살며시 쓰다듬는다', 5, { affection: 15 }, { affection: 3, fear: -2, wariness: 2 }, { affection: 1, wariness: -1, fear: -0.5 }],
         ['Hold hands', '손잡기', 'Take their hand and hold it', '손을 잡는다', 10, { affection: 25 }, { affection: 5, wariness: -4, fear: -2 }, { affection: 1, wariness: -1 }],
         ['Hug', '포옹하기', 'Pull them into a hug', '꼭 안아준다', 10, { affection: 40 }, { affection: 7, fear: -5, wariness: -5, escape: -3 }, { affection: 1.5, wariness: -1, fear: -0.5 }],
-        ['Kiss', '키스 제안', 'Ask whether they want a kiss. Show their answer and wait for the next choice.', '입을 맞춰도 좋은지 묻는다', 9, { affection: 60 }, { affection: 2, wariness: -1 }, { affection: 2, wariness: -1 }],
+        ['Kiss', '키스 제안', 'Ask whether they want a kiss. Show their answer and wait for the next choice.', '입을 맞춰도 좋은지 묻는다', 5, { affection: 60 }, { affection: 2, wariness: -1 }, { affection: 2, wariness: -1 }],
+        ['Kiss them', '키스하기', 'Kiss them without asking first. Show the kiss and their reaction within this scene.', '묻지 않고 입을 맞춘다', 10, { affection: 60 }, { affection: 4, wariness: -2 }, { affection: 2, wariness: -1 }],
         ['Promise to let them go', '보내주겠다고 약속', 'Promise to let them go someday', '언젠가 보내주겠다고 약속한다', 10, { affection: 25 }, { escape: -10, wariness: -5, affection: 3 }, { affection: 1, wariness: -1 }],
         ['Offer some space', '혼자 쉴 시간 주기', 'Offer some quiet time, and step away if they prefer to be alone', '혼자 쉬고 싶은지 묻고 원하면 잠시 자리를 비운다', 5, {}, { wariness: -2, fear: -3, resentment: -3 }, { fear: 0.5, wariness: -0.5 }],
         ['Open up to them', '속마음 털어놓기', 'Tell them why you did this', '왜 이렇게 했는지 털어놓는다', 15, { affection: 40 }, { affection: 8, escape: -6, resignation: 3 }, { affection: 1.5, wariness: -1 }],
@@ -1417,7 +1424,8 @@ function defaultTemplate(ch, lang = 'ko', mode = 'free') {
         ['Pat their head', '머리 쓰다듬기', 'Gently pat their head', '머리를 살며시 쓰다듬는다', 5, { affection: 15 }, { affection: 4, comfort: 3, stress: -2 }, { affection: 1 }, 'touch'],
         ['Hold hands', '손잡기', 'Take their hand and hold it', '손을 잡는다', 10, { affection: 25 }, { affection: 6, comfort: 4, trust: 2 }, { affection: 1, comfort: 1 }, 'touch'],
         ['Hug', '포옹하기', 'Pull them into a hug', '꼭 안아준다', 10, { affection: 40, comfort: 30 }, { affection: 8, comfort: 5, stress: -5 }, { affection: 1, comfort: 1 }, 'touch'],
-        ['Kiss', '키스 제안', 'Ask whether they want a kiss. Show their answer and wait for the next choice.', '입을 맞춰도 좋은지 묻는다', 9, { affection: 60, trust: 40 }, { affection: 2, trust: 1, comfort: 1 }, { affection: 1.5, trust: 1 }, 'touch'],
+        ['Kiss', '키스 제안', 'Ask whether they want a kiss. Show their answer and wait for the next choice.', '입을 맞춰도 좋은지 묻는다', 5, { affection: 60, trust: 40 }, { affection: 2, trust: 1, comfort: 1 }, { affection: 1.5, trust: 1 }, 'touch'],
+        ['Kiss them', '키스하기', 'Kiss them without asking first. Show the kiss and their reaction within this scene.', '묻지 않고 입을 맞춘다', 10, { affection: 60, trust: 40 }, { affection: 4, trust: 1, comfort: 2 }, { affection: 2, trust: 1 }, 'touch'],
     ].map(([ne, nk, de, dk, cost, require, effects, react, cat]) => ({
         name: t(ne, nk), desc: t(de, dk), cost: cost * COST_MULT, require, effects, react: react || {}, cat,
         ...(en ? { name_ko: nk, desc_ko: dk } : {}),
@@ -4183,12 +4191,21 @@ function lastPlayableAction(g) {
     return g.log.findLast(entry => entry.kind === 'act' || entry.kind === 'rest' || entry.ending);
 }
 
+// 이어지는 행동 버튼을 앞 행동 바로 뒤로 옮김
+function placeAfterParents(buttons) {
+    for (const btn of buttons.filter(x => x.after)) {
+        if (!buttons.some(x => btn.after.includes(x.name))) continue;
+        buttons.splice(buttons.indexOf(btn), 1);
+        buttons.splice(buttons.findIndex(x => btn.after.includes(x.name)) + 1, 0, btn);
+    }
+    return buttons;
+}
 function cmdShown(g, c) {
     if (g.board.mode === 'confine') {
         if (SECURITY_ACTIONS.has(c.name) && [...SECURITY_ACTIONS].some(name => g.used?.[name])) return false;
         if (c.name === 'Tidy up the room' && g.used?.[c.name]) return false;
     }
-    const parents = followUpParents(c);
+    const parents = followUpParentsIn(g, c);
     if (parents.length) {
         const last = lastPlayableAction(g);
         if (!last || !parents.includes(last.commandKey) || last.day !== g.day || last.error || !['ok', 'crit'].includes(last.result)) return false;
@@ -4247,21 +4264,27 @@ function renderGame(g, ch) {
         const rankLimited = c.forceFromToggle
             ? commandRequirements(g, base).some(([id, min]) => val(g, id) < min) || g.stamina < costOf(g, base) || rankOdds.refuse >= 1
             : locked.length || noSta || rankOdds.refuse >= 1;
-        return { cat: inToolRow(c) && !c.followGroup ? 'tool' : followUpParents(c).length ? 'follow' : catOf(c), followGroup: c.followGroup,
+        // 이어지는 행동은 따로 모으지 않고 바로 앞 행동 버튼 옆에 붙인다 (사용자 묶음 메뉴는 그대로)
+        const parentNames = followUpParentsIn(g, c);
+        const parentCmd = parentNames.length ? allCmds(g).find(x => parentNames.includes(x.name)) : null;
+        const home = parentCmd || c; // 앞 행동이 있는 칸, 없으면 제 칸 (맨 위 따로 모으지 않음)
+        return { cat: inToolRow(home) && !c.followGroup ? 'tool' : catOf(home), followGroup: c.followGroup,
+            name: c.name, after: parentCmd && !c.followGroup ? parentNames : null,
             limited: !!(rankLimited || tool), force: !!base.force, chance: 1 - rankOdds.refuse,
             html: `<button class="tdc-cmd ${locked.length || tool ? 'locked' : ''}${c.forceFromToggle ? ' tdc-force-preview' : ''}" data-a="cmd" data-i="${i}" ${busy || noSta || tool || g.ended || !cmdShown(g, c) ? 'disabled' : ''} title="${esc(tip)}">
   <span class="tdc-cmd-name"><span class="tdc-cmd-label">${esc(ko(c, 'name'))}</span><small class="tdc-cost">${cost}</small></span>
   ${eye ? `<span class="tdc-cmd-eye">${odds.refuse >= 0.005 ? `거절 ${pctTxt(odds.refuse)} · ` : ''}${esc(eff)}</span>` : ''}
   <span class="tdc-cmd-sub">${esc(eff)}<br>${esc(oddsTxt)}${locked.length ? `<br>필요: ${esc(lockTxt)}` : ''}${tool ? `<br>필요: ${esc(tool.name_ko)} (상점)` : ''}</span></button>` };
     });
-    const groups = [['follow', '이어지는 행동'], ...CATS].map(([key, label]) => {
+    const groups = CATS.map(([key, label]) => {
         const buttons = cmdItems.filter(x => x?.cat === key);
         if (orderByReceptiveness) buttons.sort((a, b) => a.limited - b.limited || a.force - b.force || b.chance - a.chance);
+        placeAfterParents(buttons);
         return { label, buttons, firstChance: buttons.find(btn => !btn.limited && !btn.force)?.chance ?? -1 };
     });
     if (orderByReceptiveness) {
-        const friendly = groups.slice(1, 4).sort((a, b) => b.firstChance - a.firstChance);
-        groups.splice(1, friendly.length, ...friendly);
+        const friendly = groups.slice(0, 3).sort((a, b) => b.firstChance - a.firstChance);
+        groups.splice(0, friendly.length, ...friendly);
     }
     const cmds = groups.map(({ label, buttons }) => {
         if (!buttons.length) return '';
@@ -4275,7 +4298,7 @@ function renderGame(g, ch) {
         const grouped = [...menus].map(([name, items]) => `<details class="tdc-follow-menu"><summary>${esc(name)}</summary><div>${items.join('')}</div></details>`).join('');
         return `<div class="tdc-cat">${label}</div>${plain.join('')}${grouped}`;
     }).join('');
-    const toolList = cmdItems.filter((x) => x && x.cat === 'tool');
+    const toolList = placeAfterParents(cmdItems.filter((x) => x && x.cat === 'tool'));
     const invItems = shopList().filter((it) => (it.kind === 'gift' || it.kind === 'potion') && owns(it.id)); // 산 선물·약은 맨 아래
     const toolCmds = toolList.length ? `<div class="tdc-cat">도구</div>${toolList.map((x) => x.html).join('')}` : '';
     const log = g.log.slice(-30).map((e, idx, arr) => {
@@ -4686,10 +4709,25 @@ function actionHeader(g, entry, cmd, score, writtenAction = '') {
     const detail = writtenAction ? `\n[Player wording, interpret as the chosen action] ${writtenAction}` : '';
     const pressure = cmd.forceFromToggle && !cmd.wasForce && !roomOnlyAction(g, cmd) ? `\n[Approach] ${actor} presses for ${cmd.cond?.feed || cmd.cond?.snack ? `${target} to eat` : 'the same action or cooperation'}.` : '';
     const completion = cmd.force && !roomOnlyAction(g, cmd) ? forcedSceneOutcome(g, entry) : '';
-    return `[Action — ${actor} does this to or with ${target}. In the wording below, "they/them/their" means ${target} and "you" means ${actor}] ${cmd.name} — ${cmd.desc}${detail}${pressure}\n[Result] ${result}${mood}${completion}${mealLine(g, entry)}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
+    return `[Action — ${actor} does this to or with ${target}. In the wording below, "they/them/their" means ${target} and "you" means ${actor}] ${cmd.name} — ${cmd.desc}${detail}${pressure}\n[Result] ${result}${mood}${completion}${condDoneLine(g, entry, cmd)}${mealLine(g, entry)}\n[Time] ${timeLabel(g, entry.day, entry.slot)}`;
 }
 
 // 식사 장면: 배고픔은 판정 직후 0이 되므로, 상태 칸만 보고 "이미 먹었다"고 쓰지 않게 식사 전 상태와 결과를 따로 알린다
+// 씻기·옷·결박 같은 상태 변화는 이번 장면 안에서 끝낸다 (다음 장면까지 "씻는 중"으로 이어지지 않게)
+function condDoneLine(g, entry, cmd) {
+    const cond = cmd?.cond;
+    if (!cond) return '';
+    const refused = ['refused', 'failed'].includes(entry.result) || entry.reaction === 'disobeyed';
+    const actor = actorName(g), target = charName(g);
+    const done = [];
+    if (!refused && cond.clean) done.push(cond.clean === 'full' ? `${actor} finishes washing ${target}; ${target} is clean` : `${target} goes to wash up and comes back clean`);
+    if (!refused && cond.clothes) done.push(`${target} is in the clean clothes`);
+    if (typeof cond.bound === 'boolean' && (!refused || !cond.bound)) done.push(cond.bound ? `${target} is tied` : `${target} is untied`);
+    if (typeof cond.gag === 'boolean' && (!refused || !cond.gag)) done.push(cond.gag ? `${target} is gagged` : `the gag is out`);
+    if (typeof cond.blind === 'boolean' && (!refused || !cond.blind)) done.push(cond.blind ? `${target} is blindfolded` : `the blindfold is off`);
+    return done.length ? `\n[Completed in this scene] By the end of the scene: ${done.join('; ')}. Do not leave it in progress for the next turn.` : '';
+}
+
 function mealLine(g, entry) {
     const m = entry.meal;
     if (!m) return '';
