@@ -4577,7 +4577,7 @@ async function doOpening(g, ch) {
     const confine = g.board.mode === 'confine';
     const header = `[Opening] The first scene of the game. Situation: ${scenePremise(g, ch, cast)}
 ${confine
-        ? `${cast.target} has just woken up in the room, and ${cast.actor} is present. Show how both characters respond within their established roles.`
+        ? `${cast.target} has just woken up locked in this room, brought here against their will. ${cast.actor} is the one keeping them here and is in the room with them. Show ${cast.target} realising they are confined and reacting in their own way: the locked door, no way out, and ${cast.actor} as the captor. ${cast.actor} only watches; do not write ${cast.actor}'s words or decisions.`
         : `${storyName(ch, g)} runs into the player (${personaName(cast.persona)}) and greets them in their own personality and voice.`}
 - Do not reference or imitate the card's first message (greeting) at all; create it from scratch.
 - Keep the distance that fits the current stat levels. Write one to three paragraphs.`;
