@@ -1701,7 +1701,7 @@ function applyDeltas(g, deltas) {
         if (!(id in g.values) || !d) continue;
         const before = g.values[id];
         const st = g.board.stats.find((x) => x.id === id);
-        const after = clamp(before + d, smin(st), 100);
+        const after = clamp(Math.round((before + d) * 10) / 10, smin(st), 100); // 소수 오차(16.799999…) 없이 한 자리까지
         g.values[id] = after;
         if (after !== before) changes.push({ id, before, after });
     }
@@ -3085,7 +3085,7 @@ ${GIST_RULE.replace('what the character is wearing', `what ${charName(g)} is wea
 function describeChanges(g, changes) {
     return changes.map((c) => {
         const s = g.board.stats.find((x) => x.id === c.id);
-        const d = c.after - c.before;
+        const d = Math.round((c.after - c.before) * 10) / 10;
         return `${s ? ko(s, 'name') : c.id} ${d > 0 ? '+' : ''}${d}`;
     }).join(', ');
 }
