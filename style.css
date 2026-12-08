@@ -316,3 +316,5 @@
 #tdc-root .tdc-stats-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .4em; }
 
 #tdc-root .tdc-editor input[type="checkbox"] { width: auto; }
+#tdc-root .tdc-callname label { white-space: nowrap; }
+#tdc-root .tdc-callname input { flex: 1; min-width: 0; }

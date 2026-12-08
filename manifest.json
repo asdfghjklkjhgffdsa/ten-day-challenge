@@ -4,7 +4,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "asdfghjklkjhgffdsa",
-    "version": "0.16.1",
+    "version": "0.16.2",
     "auto_update": false,
     "minimum_client_version": "1.18.0"
 }
